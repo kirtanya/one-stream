@@ -53,6 +53,7 @@ import com.kirtanya.reel.ui.settings.TvSettingsPanel
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -80,6 +81,9 @@ import com.kirtanya.reel.ui.theme.Tokens
 
 /** The left rail's width: an icon button with room for the selected marker on its left and breathing space on its right. */
 val TvRailWidth = 88.dp
+
+/** Test tag on the rail while it is open (a solid panel over the page). */
+const val TV_RAIL_PANEL_TAG = "tv-rail-panel"
 
 /**
  * Left inset for tab pages that pad their own content by [Tokens.Space.tvSafeH] (Search, Downloads): their first
@@ -304,8 +308,8 @@ internal fun TvRail(
 ) {
     val items = remember {
         listOf(
-            Tab.Search to Icons.Rounded.Search, Tab.Home to Icons.Rounded.Home, Tab.Categories to Icons.Rounded.GridView, Tab.Movies to Icons.Rounded.Movie,
-            Tab.Shows to Icons.Rounded.Tv, Tab.Downloads to Icons.Rounded.Download, Tab.Settings to Icons.Rounded.Settings,
+            // Only the four places people go; Movies, Shows and Categories are rows on Home.
+            Tab.Home to Icons.Rounded.Home, Tab.Search to Icons.Rounded.Search, Tab.Downloads to Icons.Rounded.Download, Tab.Settings to Icons.Rounded.Settings,
         )
     }
     val requesters = remember { items.associate { (tab, _) -> tab to (if (tab == Tab.Settings) settingsFocus else FocusRequester()) } }
@@ -332,7 +336,7 @@ internal fun TvRail(
                     }
                 }
                 .focusProperties {
-                    enter = { requesters.getValue(selected) }
+                    enter = { requesters[selected] ?: requesters.getValue(Tab.Home) }
                     // Only the four arrows are held in or sent on; a programmatic focus change (Exit) must pass, or a page that
                     // lost focus could never hand it back.
                     exit = { dir ->
@@ -344,6 +348,8 @@ internal fun TvRail(
                     }
                 }
                 .onFocusChanged { expanded = it.hasFocus }
+                // The open panel covers the page beside it: tagged so the design checks don't measure text hidden under it.
+                .then(if (expanded) Modifier.testTag(TV_RAIL_PANEL_TAG) else Modifier)
                 .focusGroup()
                 .padding(start = 12.dp),
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.l),

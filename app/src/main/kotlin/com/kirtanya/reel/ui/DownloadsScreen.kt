@@ -24,6 +24,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -139,13 +143,37 @@ fun DownloadsScreen(isTv: Boolean, onAdd: () -> Unit, onOpenDest: (com.kirtanya.
     val saveDir = remember { runCatching { engine.downloadsDir().path.substringAfter("/0/") }.getOrNull() }
     val needsFileAccess = remember { !isTv && Build.VERSION.SDK_INT >= 30 && runCatching { !Environment.isExternalStorageManager() }.getOrDefault(false) }
     val side = if (isTv) Tokens.Space.tvSafeH else Tokens.Space.phoneGutter
+    // TV: a press that changes or removes the row the remote is on (Pause, Keep, Retry, Delete…) puts the remote back in
+    // the list instead of letting it fall to the rail.
+    val tvFocus = remember { TvListFocus() }
+    val shownNow by androidx.compose.runtime.rememberUpdatedState(shown.map { it.infoHash })
+    if (isTv) LaunchedEffect(tvFocus.pending) {
+        if (tvFocus.pending == 0) return@LaunchedEffect
+        val index = shownNow.indexOf(tvFocus.current)
+        val keys = tvFocus.keys
+        // Up to ~2 s: the engine can take a moment to report the change. Any key the person presses ends it.
+        repeat(120) {
+            androidx.compose.runtime.withFrameNanos { }
+            if (tvFocus.keys != keys) return@LaunchedEffect
+            if (!tvFocus.listFocused) {
+                val now = shownNow
+                val target = tvFocus.current?.takeIf { it in now } ?: now.getOrNull(index.coerceIn(0, (now.size - 1).coerceAtLeast(0)))
+                if (target != null) runCatching { tvFocus.requester(target).requestFocus() }
+            }
+        }
+    }
 
     Box(Modifier.fillMaxSize().background(Tokens.Colors.canvas)) {
         if (!isTv) AmbientGlow(Tokens.Colors.accent, strength = 0.28f)
         // TV: the page glides to the focused row over the shared glide time, not Compose's spring.
         val list: @Composable () -> Unit = {
         LazyColumn(
-            Modifier.fillMaxSize(),
+            Modifier.fillMaxSize().then(
+                if (isTv) Modifier
+                    .onFocusChanged { tvFocus.listFocused = it.hasFocus }
+                    .onPreviewKeyEvent { if (it.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) tvFocus.keys++; false }
+                else Modifier,
+            ),
             contentPadding = PaddingValues(start = side, end = side, top = if (isTv) Tokens.Space.l else 0.dp, bottom = if (isTv) Tokens.Space.tvSafeV else Tokens.Space.bottomBarClearance + Tokens.Space.xl),
             verticalArrangement = Arrangement.spacedBy(if (isTv) Tokens.Space.xs else Tokens.Space.l),
         ) {
@@ -212,11 +240,11 @@ fun DownloadsScreen(isTv: Boolean, onAdd: () -> Unit, onOpenDest: (com.kirtanya.
             }
             items(shown, key = { it.infoHash }, contentType = { "title" }) { t ->
                 val origin = origins[t.infoHash.lowercase()]
-                DownloadCard(
+                androidx.compose.runtime.CompositionLocalProvider(LocalTvListFocus provides tvFocus.takeIf { isTv }) { DownloadCard(
                     t, onDelete = { confirmDelete = t }, onMore = { more = t }, home = home.takeIf { !isTv && t.mode == TorrentMode.DOWNLOAD }, tv = isTv, anyUsb = anyUsb,
                     onChangeSource = origin?.let { o -> { onOpenDest(sourcesDest(o, t.infoHash)) } }, origin = origin,
                     modifier = Modifier.animateItem(),
-                )
+                ) }
             }
         }
         }
@@ -250,7 +278,7 @@ fun DownloadsScreen(isTv: Boolean, onAdd: () -> Unit, onOpenDest: (com.kirtanya.
             containerColor = Tokens.Colors.surface1,
             title = { Text("Don't keep it?", style = Tokens.Type.heading, color = Tokens.Colors.text) },
             text = { Text(com.kirtanya.reel.core.library.LibraryList.unkeepConfirm(finished), style = Tokens.Type.body, color = Tokens.Colors.textSecondary) },
-            confirmButton = { ReelButton("Don't keep", { engine.keepAsCache(t.infoHash); confirmCache = null }, kind = ButtonKind.Primary, icon = Icons.Rounded.Theaters) },
+            confirmButton = { ReelButton("Don't keep", { engine.keepAsCache(t.infoHash); tvFocus.acted(); confirmCache = null }, kind = ButtonKind.Primary, icon = Icons.Rounded.Theaters) },
             dismissButton = { ReelButton("Keep it", { confirmCache = null }, kind = ButtonKind.Ghost) },
         )
     }
@@ -284,6 +312,7 @@ fun DownloadsScreen(isTv: Boolean, onAdd: () -> Unit, onOpenDest: (com.kirtanya.
                         engine.remove(t.infoHash, deleteFiles = true)
                         ReelApp.get(context).downloadOrigins.remove(t.infoHash)
                     }
+                    tvFocus.acted()
                     confirmDelete = null
                 }, kind = ButtonKind.Primary, icon = Icons.Rounded.Delete)
             },
@@ -492,6 +521,9 @@ private fun DownloadRowTv(
     val app = ReelApp.get(context)
     val shape = RoundedCornerShape(Tokens.Radius.l)
     var focused by remember { mutableStateOf(false) }
+    val listFocus = LocalTvListFocus.current
+    // A press that can change the row's buttons (or the row itself) asks the list to keep the remote here.
+    fun act(f: () -> Unit): () -> Unit = { f(); listFocus?.acted() }
     val bg by androidx.compose.animation.animateColorAsState(
         if (focused) Tokens.Colors.surface1 else Tokens.Colors.canvas,
         androidx.compose.animation.core.tween(Tokens.Motion.focusFadeMs, easing = Tokens.Motion.easing), label = "row",
@@ -504,7 +536,7 @@ private fun DownloadRowTv(
         else -> null
     }
     Row(
-        modifier.fillMaxWidth().onFocusChanged { focused = it.hasFocus }.clip(shape).background(bg).padding(Tokens.Space.m),
+        modifier.fillMaxWidth().onFocusChanged { focused = it.hasFocus; if (it.hasFocus) listFocus?.current = t.infoHash }.clip(shape).background(bg).padding(Tokens.Space.m),
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l), verticalAlignment = Alignment.CenterVertically,
     ) {
         DownloadThumb(t, origin)
@@ -520,24 +552,32 @@ private fun DownloadRowTv(
             if (!done && !t.notReady && t.mode == TorrentMode.DOWNLOAD) GradientProgress(t.progress, Modifier.padding(top = Tokens.Space.xs), height = 3.dp)
         }
         // Fixed width, packed to the right: every row's text column is the same width and every row's buttons end at the far right.
-        Row(Modifier.width(TV_ACTIONS_WIDTH), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.width(TV_ACTIONS_WIDTH)
+                .then(if (listFocus != null) Modifier.focusRequester(listFocus.requester(t.infoHash)) else Modifier)
+                .focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
             when {
                 t.notReady -> {
-                    ReelButton("Retry", { resumeDownload(context, t) }, kind = ButtonKind.Secondary, icon = Icons.Rounded.Download)
+                    ReelButton("Retry", act { resumeDownload(context, t) }, kind = ButtonKind.Secondary, icon = Icons.Rounded.Download)
                     if (onChangeSource != null) ReelButton("Change source", onChangeSource, kind = ButtonKind.Ghost, icon = Icons.Rounded.SwapHoriz)
                 }
                 // Waiting for the night window: starting it is the point of the row (Play now would start it anyway).
-                t.waitingForNight -> ReelButton("Start now", { app.engine.startNow(t.infoHash) }, kind = ButtonKind.Secondary, icon = Icons.Rounded.Download)
+                t.waitingForNight -> ReelButton("Start now", act { app.engine.startNow(t.infoHash) }, kind = ButtonKind.Secondary, icon = Icons.Rounded.Download)
                 else -> {
                     if (!t.http || done || httpReady(t)) PlayButton(t, done)
                     if (t.mode == TorrentMode.STREAM) {
-                        ReelButton("Keep", {
+                        ReelButton("Keep", act {
                             app.engine.keep(t.infoHash)
                             android.widget.Toast.makeText(context, com.kirtanya.reel.core.library.LibraryList.KEEP_TOAST, android.widget.Toast.LENGTH_SHORT).show()
                         }, kind = ButtonKind.Ghost, icon = Icons.Rounded.SaveAlt)
                     } else if (!done) {
-                        if (t.phase == TorrentPhase.PAUSED || (t.http && t.phase == TorrentPhase.ERROR)) GlassIconButton(Icons.Rounded.Download, "Resume", { resumeDownload(context, t) })
-                        else GlassIconButton(Icons.Rounded.Pause, "Pause", { pauseDownload(context, t) })
+                        // One button that changes its icon, so the remote stays on it when Pause becomes Resume.
+                        val paused = t.phase == TorrentPhase.PAUSED || (t.http && t.phase == TorrentPhase.ERROR)
+                        GlassIconButton(
+                            if (paused) Icons.Rounded.Download else Icons.Rounded.Pause, if (paused) "Resume" else "Pause",
+                            act { if (paused) resumeDownload(context, t) else pauseDownload(context, t) },
+                        )
                     }
                 }
             }
@@ -718,3 +758,16 @@ private fun AtHomeCard(j: com.kirtanya.reel.homedisk.PhoneJob, home: com.kirtany
     }
 }
 
+
+/** TV: where the remote is in the downloads list, so a press that changes or removes its row can put it back. */
+private class TvListFocus {
+    private val rows = mutableMapOf<String, androidx.compose.ui.focus.FocusRequester>()
+    var current by mutableStateOf<String?>(null)
+    var listFocused by mutableStateOf(false)
+    var pending by androidx.compose.runtime.mutableIntStateOf(0)
+    var keys = 0
+    fun requester(hash: String) = rows.getOrPut(hash) { androidx.compose.ui.focus.FocusRequester() }
+    fun acted() { pending++ }
+}
+
+private val LocalTvListFocus = androidx.compose.runtime.staticCompositionLocalOf<TvListFocus?> { null }
