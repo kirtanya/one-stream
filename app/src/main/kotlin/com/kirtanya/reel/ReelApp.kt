@@ -71,6 +71,9 @@ class ReelApp : Application(), SingletonImageLoader.Factory {
     /** Player screens open now: the automatic speed test never runs under one. */
     val startedPlayers = java.util.concurrent.atomic.AtomicInteger()
 
+    /** The open player is waiting for data (set by PlayerActivity): background downloads drop to a trickle. */
+    val playerBuffering = java.util.concurrent.atomic.AtomicBoolean()
+
     /** Every download the app knows: the engine's torrents (once it exists) and the direct ones, as the screens see them. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val allDownloads: kotlinx.coroutines.flow.Flow<List<com.kirtanya.reel.engine.TorrentSnapshot>> by lazy {
@@ -144,6 +147,17 @@ class ReelApp : Application(), SingletonImageLoader.Factory {
             }
         }
         lineSpeed.startAuto()
+        // What you watch comes first: direct downloads slow down while a player is open (torrents: TorrentEngine.govern).
+        appScope.launch {
+            while (true) {
+                val cap = com.kirtanya.reel.core.stream.StreamPriority.httpCap(
+                    if (com.kirtanya.reel.engine.EngineFlags.govern) com.kirtanya.reel.engine.DownloadRulesStore.get(this@ReelApp).rules.value.watchCap else com.kirtanya.reel.core.stream.WatchCap.OFF,
+                    startedPlayers.get() > 0, playerBuffering.get(), lineSpeed.last.value?.mbps,
+                )
+                httpDownloads.setStreamCap(cap)
+                kotlinx.coroutines.delay(2_000)
+            }
+        }
         // Before anything can start the engine: the P2P network rule must hold downloads from the first moment.
         home.start()
         if (isTv) tvSync.start() else phoneSync.start()

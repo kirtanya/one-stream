@@ -16,6 +16,13 @@ downloads is one row (summary, overall progress, Show episodes / Resume or Pause
 season headers and episodes (`DownloadGroups`, `GroupedDownloadsTest`). 0.16.27 never shipped: its phone Resume all
 row pushed the last card's buttons off the screen edge (8 touch-area failures); Resume all now leads the filter row
 instead of growing the baseline.
+"Currently streaming media will be the highest priority": torrents already slowed while you watch (AUTO = 25 % of the
+link), but direct downloads ran at full speed and nothing reacted to a stall. Now direct downloads share the same cap
+while a player is open, and while the stream is short of buffer (before its first frame, or under 15 s ahead) every
+background download drops to a 64 KB/s trickle (`StreamPriority`, `StreamPriorityTest`). A trickle, not a pause: the
+connections and peers stay warm, so downloads pick up at once. The user's "Off" setting is kept. Also merged from the
+home-box session: finished torrents no longer show "Paused · 100%" (08b00e8) and the TV's native crash from
+`torrents()` handles is fixed (c44e25e).
 
 **2026-11-28 · TV Settings is a full page; the network hold is not a pause; watch & download plan**
 "It keeps jumping out of the side screen… make it full screen." Settings is a rail tab like Downloads (the 384 dp panel

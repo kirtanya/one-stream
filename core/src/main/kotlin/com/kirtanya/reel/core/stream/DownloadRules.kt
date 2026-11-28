@@ -83,14 +83,15 @@ class WatchGovernor(private val peakWindowMs: Long = 60_000, private val liftAft
      * [sessionDownBps] = all torrents' payload download rate together, [fetching] = how many capped torrents are
      * downloading (the cap is split between them), [targets] = how many torrents the cap would apply to at all.
      */
-    fun tick(nowMs: Long, watching: Boolean, sessionDownBps: Long, choice: WatchCap, fetching: Int, targets: Int): GovernorDecision {
+    fun tick(nowMs: Long, watching: Boolean, sessionDownBps: Long, choice: WatchCap, fetching: Int, targets: Int, starving: Boolean = false): GovernorDecision {
         samples.addLast(nowMs to sessionDownBps.coerceAtLeast(0))
         while (samples.isNotEmpty() && nowMs - samples.first().first > peakWindowMs) samples.removeFirst()
         val peak = samples.maxOf { it.second }
         if (watching) lastWatchingAt = nowMs
         val recent = lastWatchingAt?.let { nowMs - it < liftAfterMs } == true
         if (choice == WatchCap.OFF || !recent || targets == 0) return GovernorDecision(false, linkPeak = peak)
-        val total = choice.totalBytesPerSec ?: maxOf(MIN_AUTO_TOTAL, peak * 25 / 100)
+        // The stream is short of buffer: a trickle for the rest, every byte to the picture (StreamPriority).
+        val total = if (starving && watching) StreamPriority.STARVING_TOTAL else choice.totalBytesPerSec ?: maxOf(MIN_AUTO_TOTAL, peak * 25 / 100)
         val per = maxOf(MIN_PER_TORRENT, total / maxOf(1, fetching))
         return GovernorDecision(true, total, per, UPLOAD_CAP, peak)
     }

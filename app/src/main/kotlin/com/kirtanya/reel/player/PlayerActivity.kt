@@ -560,6 +560,7 @@ class PlayerActivity : ComponentActivity(), com.kirtanya.reel.report.ReportCente
         override fun onPlaybackStateChanged(state: Int) {
             when (state) {
                 Player.STATE_READY -> {
+                    app.playerBuffering.set(false)
                     status.visibility = View.GONE
                     hideBuffer()
                     directRetries = 0
@@ -570,6 +571,8 @@ class PlayerActivity : ComponentActivity(), com.kirtanya.reel.report.ReportCente
                     }
                 }
                 Player.STATE_BUFFERING -> {
+                    // What you watch comes first: background downloads drop to a trickle until it plays again.
+                    app.playerBuffering.set(true)
                     if (hash != null) {
                         // A torrent: the info card before the first frame; after it, the chip for a blink (a seek) and the card for a stall.
                         bufferWanted = true
@@ -1729,6 +1732,7 @@ class PlayerActivity : ComponentActivity(), com.kirtanya.reel.report.ReportCente
 
     override fun onStop() {
         super.onStop()
+        app.playerBuffering.set(false)
         saveProgress()
         flushIntroLearning()
         // A crop changed just before leaving: save it now, not after the pause that waits for the slider to rest.

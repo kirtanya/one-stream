@@ -182,6 +182,16 @@ class HttpDownloader(private val app: ReelApp) {
     /** Downloads at once: [MAX_PARALLEL] until the line's speed is known, then what it allows (LineSpeed.parallelDownloads). */
     @Volatile private var maxParallel = MAX_PARALLEL
 
+    /** All direct downloads together, while something plays (StreamPriority.httpCap). */
+    private val streamLimit = com.kirtanya.reel.core.stream.SharedRateLimit()
+
+    /** What you watch comes first: direct downloads share [bytesPerSec] (0 = full speed). */
+    fun setStreamCap(bytesPerSec: Long) {
+        if (streamLimit.limit == bytesPerSec) return
+        streamLimit.limit = bytesPerSec
+        com.kirtanya.reel.engine.EngineStats.log("http-gov", mapOf("cap" to bytesPerSec))
+    }
+
     /** A lower limit lets running downloads finish; a higher one starts more queued ones now. */
     fun setMaxParallel(n: Int) {
         if (n == maxParallel) return
@@ -251,6 +261,14 @@ class HttpDownloader(private val app: ReelApp) {
         override fun onFlushed(done: Long) {
             this.done = maxOf(this.done, done)
             update(id) { it.copy(doneBytes = done) }
+        }
+
+        override fun throttle(bytes: Int) {
+            var wait = streamLimit.delayFor(bytes)
+            while (wait > 0 && !cancelled && !closing) {
+                Thread.sleep(minOf(wait, 250L))
+                wait -= 250L
+            }
         }
 
         fun stop() {

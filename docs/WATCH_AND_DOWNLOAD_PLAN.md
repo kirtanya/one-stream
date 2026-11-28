@@ -33,7 +33,7 @@ fallback for titles you haven't downloaded.
 | # | Feature | How |
 |---|---|---|
 | C1 | **Playing an episode downloads it to the end** (it becomes a download, not stream cache). | `ModeChange` "Save as download" automatically on Play for torrents and direct links (it already exists as a manual action). Space rules still apply. |
-| C2 | **Watching takes priority**: the playing file first, then the next episode; other downloads pause (not just slow down) and resume after. | Extend `govern()`: other downloads get `pausedForStream` (the flag already exists in restore, but nothing sets it). The next episode goes to the queue top. |
+| C2 | **Watching takes priority** (done in 0.16.28, as a trickle rather than a pause): while a player is open, torrent and direct downloads share the "While watching" cap (AUTO = 25 % of the line); while the stream is short of buffer (before the first frame, or under 15 s ahead) they drop to 64 KB/s in all. | `StreamPriority` + `WatchGovernor.tick(starving)` for torrents; `SharedRateLimit` in `HttpDownloader` for direct downloads, fed every 2 s from `ReelApp`. Still to do: the next episode at the queue top. |
 
 ## Phase D: My list = My downloads
 | # | Feature | How |

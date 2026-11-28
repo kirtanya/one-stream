@@ -44,6 +44,9 @@ class HttpFetcher(
 
         /** [done] bytes are on the disk: a restart may resume here. */
         fun onFlushed(done: Long)
+
+        /** [bytes] were just read: the owner may block here to slow the download (a stream is playing). */
+        fun throttle(bytes: Int) {}
     }
 
     sealed interface Outcome {
@@ -162,6 +165,7 @@ class HttpFetcher(
                 if (len > 0) {
                     store.write(d.path, total, pos, buf, 0, len)
                     pos += len
+                    l.throttle(len)
                 }
                 val t = now()
                 if (t - uiTime >= UI_MS) {

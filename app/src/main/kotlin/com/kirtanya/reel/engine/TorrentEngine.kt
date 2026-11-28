@@ -57,6 +57,7 @@ import com.kirtanya.reel.core.stream.TorrentFileEntry
 import com.kirtanya.reel.core.stream.TorrentKey
 import com.kirtanya.reel.core.stream.GiB
 import com.kirtanya.reel.core.stream.NightRule
+import com.kirtanya.reel.core.stream.StreamPriority
 import com.kirtanya.reel.core.stream.WatchCap
 import com.kirtanya.reel.core.stream.WatchGovernor
 import com.kirtanya.reel.core.stream.mimeTypeFor
@@ -1610,10 +1611,14 @@ class TorrentEngine(private val context: Context) {
         val now = EngineStats.now()
         val choice = if (EngineFlags.govern) rulesStore.rules.value.watchCap else WatchCap.OFF
         val watching = streams.values.any { isWatching(it, now) }
+        // The stream is short of buffer (before its first frame, or under 15 s ahead): the rest drop to a trickle.
+        val starving = streams.values.any { s ->
+            isWatching(s, now) && StreamPriority.starving(s.startupDone, s.signals.takeIf { it.fresh(now) }?.let { it.bufferedPositionMs - it.positionMs })
+        }
         val list = _torrents.value
         val targets = list.filter { it.mode == TorrentMode.DOWNLOAD && it.phase in CAPPABLE && !claimed(it.infoHash) }
         val fetching = targets.count { it.phase == TorrentPhase.DOWNLOADING || it.phase == TorrentPhase.METADATA }
-        val d = governor.tick(now, watching, list.sumOf { it.downBps.toLong() }, choice, fetching, targets.size)
+        val d = governor.tick(now, watching, list.sumOf { it.downBps.toLong() }, choice, fetching, targets.size, starving)
         val want = if (d.capping) targets.associate { it.infoHash to (d.perTorrentDown to d.perTorrentUp) } else emptyMap()
         // Lift first: the cap ended, or the torrent is now played / paused / gone.
         for (key in capped.keys - want.keys) find(key)?.let { h -> runCatching { h.setDownloadLimit(0); h.setUploadLimit(0) } }
@@ -1633,7 +1638,7 @@ class TorrentEngine(private val context: Context) {
             else -> null
         }
         if (mode != null) {
-            EngineStats.log("gov", mapOf("mode" to mode, "choice" to choice.name.lowercase(), "cap" to d.totalDown, "per" to d.perTorrentDown,
+            EngineStats.log("gov", mapOf("mode" to mode, "starving" to starving, "choice" to choice.name.lowercase(), "cap" to d.totalDown, "per" to d.perTorrentDown,
                 "up" to d.perTorrentUp, "n" to targets.size, "link" to d.linkPeak))
             loggedPer = d.perTorrentDown
         }
