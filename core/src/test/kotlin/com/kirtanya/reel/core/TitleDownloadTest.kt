@@ -1,5 +1,6 @@
 package com.kirtanya.reel.core
 
+import com.kirtanya.reel.core.library.DownloadDone
 import com.kirtanya.reel.core.library.DlAction
 import com.kirtanya.reel.core.library.DlKind
 import com.kirtanya.reel.core.library.DlPhase
@@ -221,5 +222,18 @@ class TitleDownloadTest {
         assertEquals("1 of 10 downloaded · 2 downloading", TitleDownload.seasonLine(listOf(st(DlKind.DONE), st(DlKind.DOWNLOADING), st(DlKind.READY)), 10))
         assertEquals("1 downloading", TitleDownload.seasonLine(listOf(st(DlKind.PAUSED)), 10))
         assertNull(TitleDownload.seasonLine(listOf(st(DlKind.DONE)), 0))
+    }
+
+    /** The Godfather on the TV: 2.58 GB of 2.58 GB, torrent paused after a restart. It is downloaded, not "Paused · 100%". */
+    @Test fun aPausedTorrentWithEverythingOnDiskIsFinished() {
+        val size = 2_578_092_818L
+        assertTrue(DownloadDone.showAsFinished(paused = true, downloading = false, hasMetadata = true, wantedBytes = size, doneBytes = size))
+        assertTrue(DownloadDone.showAsFinished(paused = false, downloading = true, hasMetadata = true, wantedBytes = size, doneBytes = size))
+        // One piece short is still paused; no metadata yet or nothing wanted is never "finished".
+        assertFalse(DownloadDone.showAsFinished(paused = true, downloading = false, hasMetadata = true, wantedBytes = size, doneBytes = size - 1))
+        assertFalse(DownloadDone.showAsFinished(paused = true, downloading = false, hasMetadata = false, wantedBytes = 0, doneBytes = 0))
+        assertFalse(DownloadDone.showAsFinished(paused = true, downloading = false, hasMetadata = true, wantedBytes = 0, doneBytes = 0))
+        // An error or a running check keeps its own state even when the bytes add up.
+        assertFalse(DownloadDone.showAsFinished(paused = false, downloading = false, hasMetadata = true, wantedBytes = size, doneBytes = size))
     }
 }

@@ -192,3 +192,43 @@ object TitleDownload {
         return listOfNotNull(head, tail).joinToString(" · ")
     }
 }
+
+/**
+ * A download whose wanted bytes are all on disk is finished, whatever its torrent flags say. Seen on the TV: finished
+ * torrents came back from a restart paused (the night / home-network holds pause before the status is known), so the
+ * list said "Paused · 100%" and Resume did nothing (a finished torrent has nothing left to fetch).
+ */
+object DownloadDone {
+    fun complete(hasMetadata: Boolean, wantedBytes: Long, doneBytes: Long): Boolean =
+        hasMetadata && wantedBytes > 0 && doneBytes >= wantedBytes
+
+    /** Paused or "downloading" with everything there shows as finished; an error or a check in progress stays as it is. */
+    fun showAsFinished(paused: Boolean, downloading: Boolean, hasMetadata: Boolean, wantedBytes: Long, doneBytes: Long): Boolean =
+        (paused || downloading) && complete(hasMetadata, wantedBytes, doneBytes)
+}
+
+/**
+ * A libtorrent file error that says a file is gone ("No such file or directory"). Seen on the TV (Dhindora S02 E06,
+ * 2026-11-28): the episode was on the USB disk but the row was dead with the raw system message, and Retry only cleared the
+ * error, so the next read of the missing file failed again. libtorrent still believed it had the pieces of the missing file
+ * (often the hidden `.parts` file that holds the edges of the pack's unwanted episodes). A recheck rebuilds that belief from
+ * what is really on disk and fetches only what is gone, so it is done once by itself and again on every Retry.
+ */
+object FileErrorRecovery {
+    enum class Action { RECHECK, SHOW }
+
+    const val MISSING_MESSAGE = "A file of this download is missing from the disk. Retry checks it and fetches what's gone"
+
+    /** ENOENT's text on Android (bionic strerror); the error value alone is ambiguous across error categories. */
+    fun missingFile(message: String?): Boolean = message?.contains("no such file", ignoreCase = true) == true
+
+    /** One automatic recheck per torrent per app run: a file that keeps vanishing must not loop rechecks forever. */
+    fun decide(message: String?, autoRechecksThisRun: Int): Action =
+        if (missingFile(message) && autoRechecksThisRun < 1) Action.RECHECK else Action.SHOW
+
+    /** What the row says: the plain sentence for a missing file, else libtorrent's message as it is. */
+    fun shown(message: String): String = if (missingFile(message)) MISSING_MESSAGE else message
+
+    /** The last part of a path, for logs: enough to know which file, without the disk layout. */
+    fun fileLabel(path: String?): String = path.orEmpty().trimEnd('/').substringAfterLast('/').take(80)
+}

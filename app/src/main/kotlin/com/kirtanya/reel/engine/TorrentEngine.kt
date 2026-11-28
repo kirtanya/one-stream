@@ -1,5 +1,6 @@
 package com.kirtanya.reel.engine
 
+import com.kirtanya.reel.core.library.FileErrorRecovery
 import android.content.Context
 import android.os.Build
 import android.os.Environment
@@ -223,7 +224,7 @@ class TorrentEngine(private val context: Context) {
         if (!started) return
         runCatching {
             session.pause()
-            val live = handles.torrents().filter { it.isValid && metas.containsKey(it.key()) }
+            val live = liveHandles().filter { metas.containsKey(it.key()) }
             val keys = ConcurrentHashMap.newKeySet<String>().apply { addAll(live.map { it.key() }) }
             val latch = CountDownLatch(keys.size)
             pendingFinal = keys
@@ -537,8 +538,10 @@ class TorrentEngine(private val context: Context) {
         // A download stopped for good (4 GiB or more on the USB disk) says so again instead of failing on the disk.
         metas[hash]?.blocked?.let { errors[hash] = it; refreshSnapshotsSoon(); return }
         val h = find(hash) ?: return
+        // Retry on a missing file: clearing the error alone fails again at the next read, a recheck fetches what's gone.
+        val missing = FileErrorRecovery.missingFile(errors[hash]) || errors[hash] == FileErrorRecovery.MISSING_MESSAGE
         errors.remove(hash)
-        runCatching { h.swig().clear_error() }
+        if (missing) recheck(h) else runCatching { h.swig().clear_error() }
         metas[hash]?.let { meta ->
             // Outside the overnight window a Resume (the user's, or the P2P rule's release) moves no traffic:
             // the download goes back to waiting for night. "Start now" is the way to run it anyway.
@@ -1706,7 +1709,8 @@ class TorrentEngine(private val context: Context) {
                 // Pieces loaded from resume data: make sure the gate knows every one.
                 val h = (alert as TorrentAlert<*>).handle()
                 val key = h.key()
-                gates[key]?.let { g -> engineExec.execute { seed(g, h) } }
+                // Re-found by key: the alert's handle points into alert memory that is reused after this callback.
+                gates[key]?.let { g -> engineExec.execute { find(key)?.let { seed(g, it) } } }
             }
             AlertType.FILE_PRIO -> {
                 val key = (alert as TorrentAlert<*>).handle().key()
@@ -1726,14 +1730,61 @@ class TorrentEngine(private val context: Context) {
             }
             AlertType.TORRENT_ERROR -> {
                 val a = alert as TorrentErrorAlert
-                errors[a.handle().key()] = a.error().message
+                onFileError(a.handle().key(), a.error().message, a.filename(), "torrent")
             }
             AlertType.FILE_ERROR -> {
                 val a = alert as FileErrorAlert
-                errors[a.handle().key()] = a.error().message
+                onFileError(a.handle().key(), a.error().message, a.filename(), runCatching { a.operation().name.lowercase() }.getOrDefault("?"))
             }
             AlertType.PERFORMANCE -> EngineStats.log("perf", mapOf("code" to (alert as PerformanceAlert).warningCode))
             else -> Unit
+        }
+    }
+
+    /** Rechecks done by themselves this run, per torrent ([FileErrorRecovery.decide] allows one). */
+    private val autoRechecks = ConcurrentHashMap<String, Int>()
+
+    /**
+     * A file error, said plainly and logged with the file and operation (the raw message alone never said which file). A
+     * missing file is rechecked once by itself: libtorrent then fetches only what is really gone.
+     */
+    private fun onFileError(key: String, message: String, file: String?, op: String) {
+        val action = FileErrorRecovery.decide(message, autoRechecks[key] ?: 0)
+        EngineStats.log("dl-file-error", mapOf("key" to key.take(12), "op" to op, "file" to FileErrorRecovery.fileLabel(file), "msg" to message.take(60), "action" to action.name.lowercase()))
+        if (action == FileErrorRecovery.Action.RECHECK) {
+            autoRechecks.merge(key, 1, Int::plus)
+            errors.remove(key)
+            engineExec.execute { find(key)?.let { recheck(it) } }
+        } else {
+            errors[key] = FileErrorRecovery.shown(message)
+        }
+        refreshSnapshotsSoon()
+    }
+
+    /** Clear the error and check every file against the disk; a paused torrent stays paused (its holds still apply). */
+    private fun recheck(h: TorrentHandle) {
+        runCatching { h.swig().clear_error() }
+        runCatching { h.forceRecheck() }.onFailure { Log.w(TAG, "recheck failed", it) }
+    }
+
+    /**
+     * Every torrent in the session, each with a handle it owns. libtorrent4j's `torrents()` wraps pointers INTO a native
+     * vector that nobody keeps: once the GC frees it, any call on those handles reads freed memory (5 SIGSEGVs on the TV on
+     * 2026-11-28, all in handle calls from [refreshSnapshots]). Here the vector stays alive while each handle is re-found
+     * by its info-hash, which returns an owned copy.
+     */
+    private fun liveHandles(): List<TorrentHandle> {
+        val session = handles.swig()
+        val v = session.get_torrents()
+        try {
+            return (0 until v.size).mapNotNull { i ->
+                runCatching {
+                    val raw = v.get(i)
+                    if (!raw.is_valid()) null else TorrentHandle(session.find_torrent(raw.info_hashes().get_best())).takeIf { it.isValid }
+                }.getOrNull()
+            }
+        } finally {
+            java.lang.ref.Reference.reachabilityFence(v)
         }
     }
 
@@ -1756,7 +1807,7 @@ class TorrentEngine(private val context: Context) {
         while (scope.isActive) {
             delay(if (formFactor == FormFactor.TV) 30_000 else 60_000)
             runCatching {
-                handles.torrents().filter { it.isValid && it.needSaveResumeData() }
+                liveHandles().filter { it.needSaveResumeData() }
                     .forEach { it.saveResumeData(TorrentHandle.SAVE_INFO_DICT.or_(TorrentHandle.ONLY_IF_MODIFIED)) }
             }
             runCatching { rememberUsbDownloads() }
@@ -1767,7 +1818,7 @@ class TorrentEngine(private val context: Context) {
 
     /** The list row of a download whose USB disk is away: last seen name and progress, paused, with the plain notice (§24.5). */
     private fun waitingSnapshot(meta: TorrentMeta): TorrentSnapshot {
-        val done = meta.lastWanted > 0 && meta.lastDone >= meta.lastWanted
+        val done = com.kirtanya.reel.core.library.DownloadDone.complete(hasMetadata = true, wantedBytes = meta.lastWanted, doneBytes = meta.lastDone)
         return TorrentSnapshot(
             infoHash = meta.infoHash,
             name = meta.lastName ?: meta.infoHash.take(8),
@@ -1783,7 +1834,7 @@ class TorrentEngine(private val context: Context) {
 
     private fun refreshSnapshots() {
         val away = waiting.mapNotNull { metas[it] }.map(::waitingSnapshot)
-        _torrents.value = (handles.torrents().filter { it.isValid && !waiting.contains(it.key()) }.mapNotNull { h ->
+        _torrents.value = (liveHandles().filter { !waiting.contains(it.key()) }.mapNotNull { h ->
             val hash = h.key()
             val meta = metas[hash] ?: return@mapNotNull null
             val st = h.status()
@@ -1824,16 +1875,24 @@ class TorrentEngine(private val context: Context) {
         } + away).sortedByDescending { metas[it.infoHash]?.addedAt ?: 0 }
     }
 
-    private fun phaseOf(h: TorrentHandle, st: TorrentStatus): TorrentPhase = when {
-        st.errorCode().isError -> TorrentPhase.ERROR
-        h.getFlags().and_(TorrentFlags.PAUSED).non_zero() -> TorrentPhase.PAUSED
-        else -> when (st.state()) {
-            TorrentStatus.State.DOWNLOADING_METADATA -> TorrentPhase.METADATA
-            TorrentStatus.State.CHECKING_FILES, TorrentStatus.State.CHECKING_RESUME_DATA -> TorrentPhase.CHECKING
-            TorrentStatus.State.FINISHED -> TorrentPhase.FINISHED
-            TorrentStatus.State.SEEDING -> TorrentPhase.SEEDING
-            else -> TorrentPhase.DOWNLOADING
+    private fun phaseOf(h: TorrentHandle, st: TorrentStatus): TorrentPhase {
+        val raw = when {
+            st.errorCode().isError -> TorrentPhase.ERROR
+            h.getFlags().and_(TorrentFlags.PAUSED).non_zero() -> TorrentPhase.PAUSED
+            else -> when (st.state()) {
+                TorrentStatus.State.DOWNLOADING_METADATA -> TorrentPhase.METADATA
+                TorrentStatus.State.CHECKING_FILES, TorrentStatus.State.CHECKING_RESUME_DATA -> TorrentPhase.CHECKING
+                TorrentStatus.State.FINISHED -> TorrentPhase.FINISHED
+                TorrentStatus.State.SEEDING -> TorrentPhase.SEEDING
+                else -> TorrentPhase.DOWNLOADING
+            }
         }
+        // A paused torrent with every wanted byte on disk is a finished download, not "Paused · 100%".
+        val finished = com.kirtanya.reel.core.library.DownloadDone.showAsFinished(
+            paused = raw == TorrentPhase.PAUSED, downloading = raw == TorrentPhase.DOWNLOADING,
+            hasMetadata = st.hasMetadata(), wantedBytes = st.totalWanted(), doneBytes = st.totalWantedDone(),
+        )
+        return if (finished) TorrentPhase.FINISHED else raw
     }
 
     // ---------------------------------------------------------------- persistence
