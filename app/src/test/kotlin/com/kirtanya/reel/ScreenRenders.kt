@@ -54,7 +54,6 @@ import com.kirtanya.reel.ui.tv.TvApp
 import com.kirtanya.reel.ui.tv.TvSearch
 import com.kirtanya.reel.ui.tv.TvPageInset
 import com.kirtanya.reel.ui.tv.TvRail
-import com.kirtanya.reel.ui.settings.TvSettingsPanel
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -281,10 +280,10 @@ open class ScreenRenders(protected val variant: Variant) {
         }
     }
 
-    /** Settings' panel over a blank screen, opened on [page] (the panel is what the design rules and renders look at). */
+    /** The Settings page beside the rail, opened on [page]. */
     @Composable
     private fun TvSettingsOver(page: SettingsPage?) {
-        TvScene { Box(Modifier.fillMaxSize()) { TvSettingsPanel(onClose = {}, Modifier.align(Alignment.CenterEnd), start = listOfNotNull(page)) } }
+        TvScene { TvTab(Tab.Settings) { SettingsScreen(isTv = true, start = listOfNotNull(page)) } }
     }
 
     // ─── Phone ───────────────────────────────────────────────────────────────────────────────
@@ -718,14 +717,14 @@ open class ScreenRenders(protected val variant: Variant) {
     @Test @Config(qualifiers = TV) fun tvDownloadsEmpty() = render("downloads-empty", tv = true, data = RenderData(torrents = emptyList(), storage = 0L to 9_800_000_000L), content = tvApp { select(Tab.Downloads) })
     @Test @Config(qualifiers = TV) fun tvSettings() = render("settings", tv = true, content = tvApp { select(Tab.Settings) })
     @Test @Config(qualifiers = TV) fun tvSettingsHomeLayout() = render("settings-homelayout", tv = true) { TvSettingsOver(SettingsPage.HomeLayout) }
-    /** Back on the root list closes the panel, and the remote lands on the rail's Settings icon. */
+    /** Back on the Settings list goes back to the tab before it. */
     @Test @Config(qualifiers = TV) fun tvSettingsClosed() = behaviour().let { render("settings-closed", tv = true, history = true, back = 1, content = tvApp { select(Tab.Settings) }) }
-    /** Back on a sub-page only goes up to the list; the panel stays. */
+    /** Back on a sub-page only goes up to the list. */
     @Test @Config(qualifiers = TV) fun tvSettingsSubpageBack() = behaviour().let {
         com.kirtanya.reel.ui.settings.SettingsLink.pending = SettingsPage.Addons
         render("settings-back-up", tv = true, history = true, back = 1, data = RenderData(installed = Fake.installed), content = tvApp { select(Tab.Settings) })
     }
-    /** The card style chosen in the panel shows live on Home behind it (portrait, large here). */
+    /** Settings opened on Home layout with a portrait, large card style chosen. */
     @Test @Config(qualifiers = TV) fun tvSettingsLive() {
         com.kirtanya.reel.ui.home.HomeLayout.init(app); com.kirtanya.reel.ui.home.HomeLayout.reset()
         com.kirtanya.reel.ui.home.HomeLayout.chooseTvCardShape(com.kirtanya.reel.ui.home.TvCardShape.Portrait)

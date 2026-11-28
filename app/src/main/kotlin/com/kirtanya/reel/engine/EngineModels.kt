@@ -70,6 +70,8 @@ data class TorrentMeta(
     val pendingFileIntent: Boolean = false,
     val userPaused: Boolean = false,
     val pausedForStream: Boolean = false,
+    /** Held by the home disk's P2P rule (P2pGate), not by the user: a restart must not keep it paused. */
+    val pausedForNetwork: Boolean = false,
     val pausedForSpace: Boolean = false,
     val seedingDone: Boolean = false,
     val wasAutoManaged: Boolean? = null,

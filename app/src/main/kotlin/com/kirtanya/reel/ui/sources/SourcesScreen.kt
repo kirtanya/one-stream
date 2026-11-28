@@ -107,6 +107,8 @@ fun SourcesScreen(
     resumeAtMs: Long? = null,
     /** Opened right after adding to My list: the header says so. */
     addedToList: Boolean = false,
+    /** The player opened from this page: Back from it should land on the title page, not here. */
+    onPlayed: () -> Unit = {},
 ) {
     val (load, retry) = rememberTitle(ref)
     Box(Modifier.fillMaxSize().background(Tokens.Colors.canvas)) {
@@ -114,7 +116,7 @@ fun SourcesScreen(
             // Phone: the page's own shape (header, switch, pick, rows) shimmering; TV keeps the plain spinner (nothing animates there).
             Load.Loading -> if (isTv) LoadingBox() else SourcesSkeleton()
             is Load.Failed -> ErrorBox(load.message, { retry() })
-            is Load.Ready -> SourcesBody(load.value, season, episode, isTv, download || replacing != null, replacing, resumeAtMs, onBack, addedToList)
+            is Load.Ready -> SourcesBody(load.value, season, episode, isTv, download || replacing != null, replacing, resumeAtMs, onBack, addedToList, onPlayed)
         }
         if (!isTv) com.kirtanya.reel.ui.common.TopFade()
         if (!isTv) GlassIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack, Modifier.statusBarsPadding().padding(Tokens.Space.s))
@@ -122,7 +124,7 @@ fun SourcesScreen(
 }
 
 @Composable
-private fun SourcesBody(d: TitleDetails, season: Int?, episode: Int?, isTv: Boolean, startDownload: Boolean, replacingFromNav: String?, resumeAtMs: Long?, onDone: () -> Unit, addedToList: Boolean = false) {
+private fun SourcesBody(d: TitleDetails, season: Int?, episode: Int?, isTv: Boolean, startDownload: Boolean, replacingFromNav: String?, resumeAtMs: Long?, onDone: () -> Unit, addedToList: Boolean = false, onPlayed: () -> Unit = {}) {
     val context = LocalContext.current
     // "Change source" on the download card below turns this page into the replace picker, without leaving it.
     var replacing by remember(replacingFromNav) { mutableStateOf(replacingFromNav) }
@@ -225,7 +227,7 @@ private fun SourcesBody(d: TitleDetails, season: Int?, episode: Int?, isTv: Bool
     var handedOver by remember(resumeAtMs) { mutableStateOf(resumeAtMs) }
     fun playPicked(s: Source) {
         val inApp = s.kind != com.kirtanya.reel.core.sources.SourceKind.EXTERNAL
-        play(context, playbackOf(s), startAtMs = handedOver.takeIf { inApp })
+        play(context, playbackOf(s), startAtMs = handedOver.takeIf { inApp }, onStarted = onPlayed)
         if (inApp) handedOver = null
     }
     fun choose(s: Source) {

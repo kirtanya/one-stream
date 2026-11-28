@@ -5,6 +5,16 @@ Newest first. Each entry: date, decision, why, evidence. Add one whenever someth
 
 ---
 
+**2026-11-28 · TV Settings is a full page; the network hold is not a pause; watch & download plan**
+"It keeps jumping out of the side screen… make it full screen." Settings is a rail tab like Downloads (the 384 dp panel
+and its focus trap are gone). Back from the player lands on the title page: the Sources page gives way to the title once
+the player opens, and the nav stack is saved state (`NavSaver`, `NavigatorTest`) so Android killing the app behind the
+player no longer drops you on Home. Downloads "pausing by themselves": `P2pGate` held downloads through `engine.pause()`,
+which saved `userPaused`, so a hold on one network became a permanent pause; it now uses `holdForNetwork`
+(`pausedForNetwork`, back in the queue after a restart: `networkHoldComesBackQueued`). Downloads page gets Resume all /
+Pause all. The rest of the request (speed test, speed-based parallel downloads, watching = downloading, My list bulk
+downloads, My downloads row, automation) is planned in `docs/WATCH_AND_DOWNLOAD_PLAN.md`.
+
 **2026-11-21 · Downloads and the stream cache are one list: Kept or not kept**
 "Why do we have two options like streaming cache or downloading?… everything should be in stream cache so that it's
 easy to play." The engine keeps its two modes (a download keeps every piece; a played stream is trimmed by the cache

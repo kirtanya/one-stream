@@ -49,7 +49,6 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.focus.onFocusChanged
-import com.kirtanya.reel.ui.settings.TvSettingsPanel
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -109,33 +108,9 @@ fun TvApp(
     LaunchedEffect(openTab) {
         openTab?.let { nav.select(it); onTabHandled() }
     }
-    // Settings is a panel over the current screen, not a page: whatever selects the Settings tab (the rail, an
-    // intent, a render) opens the panel and leaves the tab it was on in place.
-    var settingsOpen by rememberSaveable { mutableStateOf(false) }
-    var tabBehind by remember { mutableStateOf(Tab.Home) }
-    LaunchedEffect(nav.tab) {
-        if (nav.tab == Tab.Settings) {
-            settingsOpen = true
-            nav.tab = tabBehind
-        } else {
-            tabBehind = nav.tab
-        }
-    }
+    // Settings is a full page (a rail tab like Downloads): a side panel kept losing the remote's focus.
     val settingsFocus = remember { FocusRequester() }
     val contentFocus = remember { FocusRequester() }
-    // Closing the panel: the remote goes back to the rail's Settings icon (its own node left with the panel).
-    var wasOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(settingsOpen) {
-        if (settingsOpen) {
-            wasOpen = true
-        } else if (wasOpen) {
-            wasOpen = false
-            repeat(10) {
-                withFrameNanos { }
-                if (runCatching { settingsFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
-            }
-        }
-    }
     LaunchedEffect(openSearch) {
         openSearch?.let { nav.openSearch(it); onSearchHandled() }
     }
@@ -156,8 +131,7 @@ fun TvApp(
     // False until the first frame is composed: the screen the app opens on appears at once, later screens fade in.
     val appeared = remember { booleanArrayOf(false) }
     val activity = LocalContext.current as? Activity
-    // While the settings panel is open it owns Back (a sub-page, then the panel). Otherwise Back on Home goes to
-    // Search, and on Search Back asks "Exit One Stream?" (Exit has focus). Back on that dialog closes it; the next Back
+    // Settings sub-pages own Back first (their own handler). Otherwise Back on Home goes to Search, and on Search Back asks "Exit One Stream?" (Exit has focus). Back on that dialog closes it; the next Back
     // asks again. Pages and the other tabs go back as before.
     var exitAsk by remember { mutableStateOf(false) }
     LaunchedEffect(nav.tab, nav.top) { exitAsk = false }
@@ -169,7 +143,7 @@ fun TvApp(
             if (runCatching { contentFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
         }
     }
-    BackHandler(enabled = !settingsOpen) {
+    BackHandler {
         when {
             nav.top != null -> nav.back()
             nav.tab == Tab.Home -> { nav.select(Tab.Search); focusContent++ }
@@ -196,14 +170,14 @@ fun TvApp(
         // Screen to screen: the old one goes at once, the new one fades in over [TvMotion.pageEnterMs]. A plain `when`
         // keyed on the screen (not AnimatedContent): no second screen composed during the fade, no transition scope; each
         // screen still saves its state (SaveableStateProvider) when it leaves, and gets it back on Back.
-        val screen = nav.top ?: if (nav.tab == Tab.Settings) tabBehind else nav.tab
+        val screen = nav.top ?: nav.tab
         androidx.compose.runtime.key(screen) {
         PageEnter(animate = appeared[0]) {
             when (screen) {
                 is Dest.Title -> saveable.SaveableStateProvider("title:${screen.ref}") {
                     TvTitle(screen.ref, screen.season, onPlay = { s, e -> nav.open(Dest.Sources(screen.ref, s, e)) }, onOpen = openTitle, onOpenDest = open)
                 }
-                is Dest.Sources -> SourcesScreen(screen.ref, screen.season, screen.episode, isTv = true, onBack = back, download = screen.download, replacing = screen.replacing, resumeAtMs = screen.resumeAtMs, addedToList = screen.addedToList)
+                is Dest.Sources -> SourcesScreen(screen.ref, screen.season, screen.episode, isTv = true, onBack = back, download = screen.download, replacing = screen.replacing, resumeAtMs = screen.resumeAtMs, addedToList = screen.addedToList, onPlayed = { nav.leaveForTitle(screen) })
                 is Dest.Collection -> saveable.SaveableStateProvider(com.kirtanya.reel.ui.phone.collectionKey(screen)) { CollectionScreen(screen, isTv = true, onBack = back, onOpen = openTitle) }
                 is Dest.Category -> saveable.SaveableStateProvider("category:${screen.category.key}") { TvCategoryPage(screen, onOpen = openTitle) }
                 is Dest.Chart -> saveable.SaveableStateProvider(screen.chart.key) { TvChartPage(screen, onOpen = openTitle) }
@@ -216,13 +190,7 @@ fun TvApp(
                 )
                 is Tab -> saveable.SaveableStateProvider(if (screen == Tab.Search) nav.searchStateKey else screen.name) {
                     // ► from the rail comes back to the card you left (focusRestorer).
-                    // While the settings panel is open the screen behind is only to look at: the remote is held in the
-                    // panel (its focus trap), and semantics say so (a modal's background is disabled).
-                    Box(
-                        Modifier.fillMaxSize()
-                            .then(if (settingsOpen) Modifier.semantics { disabled() } else Modifier)
-                            .focusRequester(contentFocus).focusRestorer(),
-                    ) {
+                    Box(Modifier.fillMaxSize().focusRequester(contentFocus).focusRestorer()) {
                         when (screen) {
                             Tab.Home -> TvHome(onOpen = openTitle, onOpenDest = open, onShowDownloads = { nav.select(Tab.Downloads) })
                             Tab.Search -> Box(Modifier.padding(start = TvPageInset)) { TvSearch(onOpen = openTitle, onOpenDest = open, initialQuery = nav.searchQuery) }
@@ -230,8 +198,7 @@ fun TvApp(
                             Tab.Shows -> TvTypeHome(MediaType.TV, onOpen = openTitle, onOpenDest = open, onShowDownloads = { nav.select(Tab.Downloads) })
                             Tab.Categories -> Box(Modifier.padding(start = TvPageInset)) { TvCategories(onOpenDest = open) }
                             Tab.Downloads -> Box(Modifier.padding(start = TvPageInset, top = Tokens.Space.tvSafeV)) { DownloadsScreen(isTv = true, onAdd = {}, onOpenDest = open) }
-                            // Never shown: selecting it opens the panel (above) and the screen behind stays.
-                            Tab.Settings -> Unit
+                            Tab.Settings -> Box(Modifier.padding(start = TvPageInset)) { com.kirtanya.reel.ui.settings.SettingsScreen(isTv = true) }
                         }
                     }
                 }
@@ -242,13 +209,12 @@ fun TvApp(
         // The rail stays put while tabs change under it.
         if (nav.top == null) {
             TvRail(
-                selected = if (settingsOpen) Tab.Settings else nav.tab,
-                onSelect = { tab -> if (tab == Tab.Settings) settingsOpen = true else { settingsOpen = false; nav.select(tab) } },
+                selected = nav.tab,
+                onSelect = { tab -> nav.select(tab) },
                 settingsFocus = settingsFocus, contentFocus = contentFocus,
                 modifier = Modifier.align(Alignment.CenterStart),
             )
         }
-        if (settingsOpen) TvSettingsPanel(onClose = { settingsOpen = false }, Modifier.align(Alignment.CenterEnd))
         com.kirtanya.reel.ui.common.UndoSnackbarHost(
             undo, isTv = true,
             Modifier.align(Alignment.BottomStart).padding(horizontal = Tokens.Space.tvSafeH, vertical = Tokens.Space.tvSafeV),

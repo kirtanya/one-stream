@@ -107,7 +107,7 @@ class P2pGate(private val app: ReelApp, private val home: Home) {
             when {
                 // Paused here, even if someone pressed Resume: no BitTorrent on a network that says wait.
                 !allowed && moving -> {
-                    engine.pause(t.infoHash)
+                    engine.holdForNetwork(t.infoHash)
                     held += key
                     Log.i(TAG, "held ${key.take(8)}: ${P2pRule.waitReason(verdict(P2pUse.DOWNLOAD))}")
                 }

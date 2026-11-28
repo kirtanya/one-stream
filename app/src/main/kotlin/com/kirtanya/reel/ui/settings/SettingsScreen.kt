@@ -148,14 +148,14 @@ internal fun PanelFocus(requester: FocusRequester, key: Any? = Unit) {
     }
 }
 
-/** True inside the TV's side panel ([TvSettingsPanel]): narrower margins, smaller page title. */
+/** True when shown over another surface (onClose set): narrower margins, smaller page title. */
 internal val LocalSettingsPanel = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 /**
  * Settings: a short grouped list (Watching, Sources, Devices, App), each row showing where it
  * stands, opening a page of its own. Back (button on the phone, remote on TV) goes up a level
- * and puts focus back on the row you came from. [onClose] set = shown in the TV's side panel ([TvSettingsPanel]):
- * Back on the root list closes the panel, and the panel's own surface shows (this screen draws no background).
+ * and puts focus back on the row you came from. [onClose] set = shown over another surface: Back on the root list
+ * calls it and this screen draws no background. TV and phone both show it as a full page (no [onClose]).
  */
 @Composable
 fun SettingsScreen(isTv: Boolean, start: List<SettingsPage> = emptyList(), onClose: (() -> Unit)? = null) {

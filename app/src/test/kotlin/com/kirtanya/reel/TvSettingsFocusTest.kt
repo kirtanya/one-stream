@@ -17,7 +17,7 @@ import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import com.kirtanya.reel.ui.settings.SettingsPage
-import com.kirtanya.reel.ui.settings.TvSettingsPanel
+import com.kirtanya.reel.ui.settings.SettingsScreen
 import com.kirtanya.reel.ui.settings.homeListIndex
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -48,7 +48,7 @@ class TvSettingsFocusTest {
                     Box(Modifier.fillMaxSize()) {
                         // Stands in for the rail: the first focusable of the window, where Android puts a lost remote.
                         Box(Modifier.size(48.dp).testTag("rail").focusable())
-                        TvSettingsPanel(onClose = {}, Modifier.align(Alignment.CenterEnd), start = listOf(SettingsPage.PhoneTv))
+                        Box(Modifier.align(Alignment.CenterEnd).fillMaxSize(0.8f)) { SettingsScreen(isTv = true, start = listOf(SettingsPage.PhoneTv)) }
                     }
                 }
             }

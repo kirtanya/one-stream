@@ -152,6 +152,10 @@ class RestorePolicyTest {
     @Test fun pausedForStreamResumes() =
         assertEquals(RestoreFlags(true, false, false), RestorePolicy.restore(userPausedLegacy, RestoreMeta(download = true, pausedForStream = true)))
 
+    /** A network-rule hold is not the user's pause: after a restart the download is back in the queue. */
+    @Test fun networkHoldComesBackQueued() =
+        assertEquals(RestoreFlags(true, false, false), RestorePolicy.restore(userPausedLegacy, RestoreMeta(download = true, pausedForNetwork = true)))
+
     @Test fun seedingDoneAndSpaceStayPaused() {
         assertTrue(RestorePolicy.restore(running, RestoreMeta(download = true, seedingDone = true)).paused)
         assertTrue(RestorePolicy.restore(running, RestoreMeta(download = true, pausedForSpace = true)).paused)

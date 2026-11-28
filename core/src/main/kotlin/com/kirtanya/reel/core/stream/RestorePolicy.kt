@@ -15,6 +15,8 @@ data class RestoreMeta(
     val pausedForNight: Boolean = false,
     /** The overnight window holds it now (evaluated at restore). */
     val nightHold: Boolean = false,
+    /** The home disk's P2P rule held it (a network where downloads wait): never the user's pause. */
+    val pausedForNetwork: Boolean = false,
 )
 
 /**
@@ -32,7 +34,8 @@ object RestorePolicy {
             // Outside the overnight window: no traffic from the first moment, whatever it was doing before.
             meta.nightHold -> f.copy(autoManaged = false, paused = true)
             // The app died while a stream (or the night window, now open) had paused this download: back to the queue.
-            meta.pausedForStream || meta.pausedForNight -> f.copy(autoManaged = true, paused = false)
+            // The network rule's hold comes back queued too; the engine re-holds it if this network still says wait.
+            meta.pausedForStream || meta.pausedForNight || meta.pausedForNetwork -> f.copy(autoManaged = true, paused = false)
             meta.wasAutoManaged != null ->
                 if (meta.wasAutoManaged) f.copy(autoManaged = true, paused = false) else f.copy(autoManaged = false)
             // Queue-paused (auto-managed + paused) comes back queued: the queue decides.

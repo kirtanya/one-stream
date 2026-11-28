@@ -515,7 +515,19 @@ class TorrentEngine(private val context: Context) {
         val h = find(hash) ?: return
         h.unsetFlags(TorrentFlags.AUTO_MANAGED)
         h.pause()
-        metas[hash]?.let { saveMeta(it.copy(userPaused = true)) }
+        metas[hash]?.let { saveMeta(it.copy(userPaused = true, pausedForNetwork = false)) }
+    }
+
+    /**
+     * The home disk's P2P rule stops a download on a network where downloads wait. Not a user pause: it used to go
+     * through [pause], which saved `userPaused`, so a hold on one network stayed a pause forever (downloads "paused by
+     * themselves" after reopening the app).
+     */
+    fun holdForNetwork(hash: String) {
+        val h = find(hash) ?: return
+        h.unsetFlags(TorrentFlags.AUTO_MANAGED)
+        h.pause()
+        metas[hash]?.let { saveMeta(it.copy(pausedForNetwork = true)) }
     }
 
     fun resume(hash: String) {
@@ -541,7 +553,7 @@ class TorrentEngine(private val context: Context) {
             h.setFlags(TorrentFlags.AUTO_MANAGED)
         }
         h.resume()
-        metas[hash]?.let { saveMeta(it.copy(userPaused = false, pausedForSpace = false, pausedForNight = false)) }
+        metas[hash]?.let { saveMeta(it.copy(userPaused = false, pausedForSpace = false, pausedForNight = false, pausedForNetwork = false)) }
     }
 
     /**
@@ -1893,7 +1905,7 @@ class TorrentEngine(private val context: Context) {
                 sequential = saved.and_(TorrentFlags.SEQUENTIAL_DOWNLOAD).non_zero(),
             ),
             RestoreMeta(meta.mode == TorrentMode.DOWNLOAD, meta.userPaused, meta.seedingDone, meta.pausedForSpace, meta.pausedForStream, meta.wasAutoManaged,
-                pausedForNight = meta.pausedForNight, nightHold = nightHold),
+                pausedForNight = meta.pausedForNight, nightHold = nightHold, pausedForNetwork = meta.pausedForNetwork),
         )
         var flags = saved.without(TorrentFlags.AUTO_MANAGED).without(TorrentFlags.PAUSED).without(TorrentFlags.SEQUENTIAL_DOWNLOAD)
         if (decided.autoManaged) flags = flags.or_(TorrentFlags.AUTO_MANAGED)
@@ -1908,7 +1920,7 @@ class TorrentEngine(private val context: Context) {
         params.setMaxConnections(-1)
         params.piecePriorities(arrayOf<Priority>())
         val heldForNight = nightHold && !meta.userPaused && !meta.seedingDone && !meta.pausedForSpace
-        meta = meta.copy(pausedForStream = false, pausedForNight = heldForNight, wasAutoManaged = null, savePath = meta.savePath ?: params.getSavePath())
+        meta = meta.copy(pausedForStream = false, pausedForNight = heldForNight, pausedForNetwork = meta.pausedForNetwork && meta.mode == TorrentMode.DOWNLOAD && downloadHold(meta.infoHash), wasAutoManaged = null, savePath = meta.savePath ?: params.getSavePath())
         metas[meta.infoHash] = meta
         if (meta != meta0) saveMeta(meta)
         metadataWaiters.getOrPut(meta.infoHash) { CompletableDeferred() }

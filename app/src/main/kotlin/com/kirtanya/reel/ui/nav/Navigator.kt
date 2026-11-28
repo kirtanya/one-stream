@@ -6,6 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.kirtanya.reel.core.tmdb.MediaType
 import com.kirtanya.reel.core.tmdb.TitleRef
 
 /**
@@ -110,6 +113,17 @@ class Navigator {
         }
     }
 
+    /**
+     * The player opened from [sources]: that page gives way to the title's own page, so Back from the player lands on
+     * the details (not on the source list). If the title page is already just below, the Sources page simply goes.
+     */
+    fun leaveForTitle(sources: Dest.Sources) {
+        val i = stack.lastIndexOf(sources)
+        if (i < 0) return
+        val below = stack.getOrNull(i - 1)
+        if (below is Dest.Title && below.ref == sources.ref) stack.removeAt(i) else stack[i] = Dest.Title(sources.ref, sources.season)
+    }
+
     fun select(t: Tab) {
         stack.clear()
         tab = t
@@ -123,5 +137,47 @@ class Navigator {
     }
 }
 
+/**
+ * Survives Android killing the app behind the player (it does on the low-RAM TV): the tab and the pages that can be
+ * rebuilt from ids (title, sources, person) are saved, so Back from the player lands where you were, not on Home.
+ * Pages holding loaded lists (collections, charts) are dropped; their title page above them still comes back.
+ */
 @Composable
-fun rememberNavigator() = remember { Navigator() }
+fun rememberNavigator(): Navigator = rememberSaveable(saver = NavSaver) { Navigator() }
+
+internal val NavSaver: Saver<Navigator, List<String>> = Saver(
+    save = { nav -> listOf(nav.tab.name) + nav.stack.mapNotNull { NavCodec.encode(it) } },
+    restore = { saved ->
+        Navigator().apply {
+            tab = Tab.entries.firstOrNull { it.name == saved.firstOrNull() } ?: Tab.Home
+            saved.drop(1).mapNotNullTo(stack) { NavCodec.decode(it) }
+        }
+    },
+)
+
+/** Pages as short strings ("title|movie:550|2"), for saved state. */
+internal object NavCodec {
+    fun encode(d: Dest): String? = when (d) {
+        is Dest.Title -> listOf("title", d.ref.toString(), d.season?.toString().orEmpty()).joinToString("|")
+        is Dest.Sources -> listOf(
+            "sources", d.ref.toString(), d.season?.toString().orEmpty(), d.episode?.toString().orEmpty(),
+            if (d.download) "1" else "", d.replacing.orEmpty(),
+        ).joinToString("|")
+        is Dest.Person -> "person|${d.id}|${d.name.replace("|", " ")}"
+        else -> null
+    }
+
+    fun decode(s: String): Dest? = runCatching {
+        val p = s.split("|")
+        fun ref(x: String): TitleRef {
+            val (type, id) = x.split(":")
+            return TitleRef(MediaType.entries.first { it.path == type }, id.toInt())
+        }
+        when (p[0]) {
+            "title" -> Dest.Title(ref(p[1]), p[2].toIntOrNull())
+            "sources" -> Dest.Sources(ref(p[1]), p[2].toIntOrNull(), p[3].toIntOrNull(), download = p[4] == "1", replacing = p[5].ifEmpty { null })
+            "person" -> Dest.Person(p[1].toInt(), p[2])
+            else -> null
+        }
+    }.getOrNull()
+}

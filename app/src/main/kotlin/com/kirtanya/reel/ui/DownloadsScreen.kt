@@ -189,6 +189,8 @@ fun DownloadsScreen(isTv: Boolean, onAdd: () -> Unit, onOpenDest: (com.kirtanya.
                 }
             }
             if (!isTv) item(key = "storage", contentType = "storage") { StorageCard(torrents, cacheBytes, freeBytes, usbFree, false) { engine.trimCache(0) } }
+            // Phone: its own line under the storage card (beside the title it pushed "Downloads" onto two lines).
+            if (!isTv && (resumable(torrents).isNotEmpty() || pausable(torrents).isNotEmpty())) item(key = "all", contentType = "all") { AllButton(torrents) }
             if (needsFileAccess) {
                 item(key = "access") {
                     ReelCard {
@@ -502,7 +504,28 @@ private fun TvHeader(torrents: List<TorrentSnapshot>, cacheBytes: Long, freeByte
             Text("${formatBytes(downloaded)} kept  ·  ${formatBytes(cacheBytes)} not kept", style = Tokens.Type.caption, color = Tokens.Colors.textSecondary, maxLines = 1)
             if (usbFree != null) Text("USB disk: ${formatBytes(usbFree)} free  ·  ${formatBytes(onUsbBytes)} kept", style = Tokens.Type.caption, color = Tokens.Colors.textSecondary, maxLines = 1)
         }
+        AllButton(torrents)
         if (cacheBytes > 0) ReelButton("Clear what isn't kept", onClearCache, kind = ButtonKind.Secondary, icon = Icons.Rounded.Delete)
+    }
+}
+
+/** Downloads Resume all would start: paused and not finished (the overnight rule still holds its own). */
+private fun resumable(torrents: List<TorrentSnapshot>) =
+    torrents.filter { it.mode == TorrentMode.DOWNLOAD && it.phase == TorrentPhase.PAUSED && it.progress < 1f && !it.waitingForDisk }
+
+/** Downloads Pause all would stop: moving now. */
+private fun pausable(torrents: List<TorrentSnapshot>) =
+    torrents.filter { it.mode == TorrentMode.DOWNLOAD && it.phase in setOf(TorrentPhase.DOWNLOADING, TorrentPhase.METADATA) && !it.streaming }
+
+/** "Resume all" when anything is paused, else "Pause all" while something downloads; nothing when neither. */
+@Composable
+private fun AllButton(torrents: List<TorrentSnapshot>) {
+    val context = LocalContext.current
+    val paused = resumable(torrents)
+    val moving = pausable(torrents)
+    when {
+        paused.isNotEmpty() -> ReelButton("Resume all", { paused.forEach { resumeDownload(context, it) } }, kind = ButtonKind.Secondary, icon = Icons.Rounded.Download)
+        moving.isNotEmpty() -> ReelButton("Pause all", { moving.forEach { pauseDownload(context, it) } }, kind = ButtonKind.Secondary, icon = Icons.Rounded.Pause)
     }
 }
 

@@ -116,12 +116,15 @@ fun playbackFor(d: TitleDetails, episode: EpisodeNumber?, episodeName: String?, 
     )
 }
 
-/** [startAtMs]: start exactly there (the player's Change source), else resume from history. */
-fun play(context: Context, playback: Playback, startAtMs: Long? = null) {
+/**
+ * [startAtMs]: start exactly there (the player's Change source), else resume from history. [onStarted] runs once the
+ * in-app player was really opened (not when the phone's network rule said no).
+ */
+fun play(context: Context, playback: Playback, startAtMs: Long? = null, onStarted: () -> Unit = {}) {
     when (playback.source.kind) {
         SourceKind.EXTERNAL -> openExternal(context, playback.source)
         // Torrents follow the phone's network rule first (docs/HOME_DISK.md §5.3).
-        else -> com.kirtanya.reel.ui.homedisk.gatedPlay(context, playback.source, playback.title) { context.startActivity(PlayerActivity.forPlayback(context, playback, startAtMs)) }
+        else -> com.kirtanya.reel.ui.homedisk.gatedPlay(context, playback.source, playback.title) { context.startActivity(PlayerActivity.forPlayback(context, playback, startAtMs)); onStarted() }
     }
 }
 
