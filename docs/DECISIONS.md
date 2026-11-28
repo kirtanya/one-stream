@@ -5,6 +5,10 @@ Newest first. Each entry: date, decision, why, evidence. Add one whenever someth
 
 ---
 
+**2026-11-28 · TV Settings in two panes (0.16.30)**
+- Like a tablet: the grouped list on the left (400 dp), the page of the row the remote is on to the right. The page shows after the remote rests on a row for 220 ms, so passing over rows costs nothing. OK or Right goes into the page; Back goes up a level (Addon store → Addons), then to the list row; Back on the list leaves Settings. The open row stays marked while you're in its page.
+- Pages in the right pane don't take focus by themselves (the Addon store's search box used to grab it and open the keyboard as the remote passed over). The phone keeps its one-page-at-a-time Settings.
+
 **2026-11-28 · Speed test works; TV Downloads header stays whole (0.16.29)**
 - The speed test never finished on the TV: Cloudflare's `__down` endpoint refuses 100 MB or more (403), and the test asked for 250 MB. It now reads 99 MB pieces back to back until the time is up, and a failed test says "Couldn't test. Check the internet and try again" instead of staying on "Not tested yet".
 - TV Downloads: moving up to Resume all scrolled the list only to the button's top and cut off the storage lines above it. Focus in the header now scrolls the list fully to the top.

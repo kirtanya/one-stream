@@ -102,6 +102,10 @@ import com.kirtanya.reel.ui.theme.AccentState
 import com.kirtanya.reel.ui.theme.ThemeMode
 import androidx.compose.ui.graphics.luminance
 import com.kirtanya.reel.ui.theme.Tokens
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.focus.onFocusChanged
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -151,6 +155,15 @@ internal fun PanelFocus(requester: FocusRequester, key: Any? = Unit) {
 /** True when shown over another surface (onClose set): narrower margins, smaller page title. */
 internal val LocalSettingsPanel = androidx.compose.runtime.staticCompositionLocalOf { false }
 
+/** TV two-pane settings: the list on the left, the open page on the right (pages drop the "Settings ›" crumb). */
+internal val LocalTwoPane = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/** A pane's own start / end padding for [PageList] (null = the page's usual margins). */
+private val LocalPaneSides = androidx.compose.runtime.staticCompositionLocalOf<Pair<androidx.compose.ui.unit.Dp, androidx.compose.ui.unit.Dp>?> { null }
+
+/** Left pane width on TV: room for the row name and a line of summary, the rest for the page. */
+private val TvListPaneWidth = 400.dp
+
 /**
  * Settings: a short grouped list (Watching, Sources, Devices, App), each row showing where it
  * stands, opening a page of its own. Back (button on the phone, remote on TV) goes up a level
@@ -175,7 +188,7 @@ fun SettingsScreen(isTv: Boolean, start: List<SettingsPage> = emptyList(), onClo
         stackNames = stackNames.dropLast(1)
     }
     // One handler for both levels: two handlers would depend on which one registered last.
-    BackHandler(enabled = stack.isNotEmpty() || onClose != null) { if (stack.isNotEmpty()) back() else onClose?.invoke() }
+    BackHandler(enabled = !(isTv && onClose == null) && (stack.isNotEmpty() || onClose != null)) { if (stack.isNotEmpty()) back() else onClose?.invoke() }
     // Opened from elsewhere (the Download-where sheet, adb): jump straight to that page.
     val link = SettingsLink.pending
     androidx.compose.runtime.LaunchedEffect(link) {
@@ -195,7 +208,9 @@ fun SettingsScreen(isTv: Boolean, start: List<SettingsPage> = emptyList(), onClo
     }
     androidx.compose.runtime.CompositionLocalProvider(LocalSettingsPanel provides (onClose != null)) {
     Box(Modifier.fillMaxSize().then(if (onClose != null) Modifier else Modifier.background(Tokens.Colors.canvas))) {
-        if (isTv) {
+        if (isTv && onClose == null) {
+            TwoPaneSettings(stack, onStack = { forward = true; stackNames = it.map { p -> p.name } }, linked = link)
+        } else if (isTv) {
             // TV: pages swap at once (a slide + fade of a full page is lag on the weak chip, and AnimatedContent would
             // keep the old page composed for a frame); the whole screen's own fade-in is TvApp's.
             androidx.compose.runtime.key(stack.lastOrNull()) { pageContent(stack.lastOrNull()) }
@@ -215,10 +230,94 @@ fun SettingsScreen(isTv: Boolean, start: List<SettingsPage> = emptyList(), onClo
     }
 }
 
+/**
+ * TV settings in two panes, like a tablet: the grouped list on the left, the page of the row the remote is on to the
+ * right. Moving down the list shows each page after a short pause (no work for rows the remote passes over); OK or
+ * Right goes into the page. Back inside a page goes up a level (Addon store → Addons), then to the list; Back on the
+ * list leaves Settings (TvApp's handler).
+ */
+@Composable
+private fun TwoPaneSettings(stack: List<SettingsPage>, onStack: (List<SettingsPage>) -> Unit, linked: SettingsPage?) {
+    val shown = stack.ifEmpty { listOf(GROUPS.first().second.first()) }
+    val current by androidx.compose.runtime.rememberUpdatedState(shown)
+    var inPage by remember { mutableStateOf(false) }
+    // Bumped to put the remote in the page (OK on a row, a page opening another) or back on the list row.
+    var enter by remember { mutableIntStateOf(if (stack.isNotEmpty()) 1 else 0) }
+    var toList by remember { mutableIntStateOf(0) }
+    var hovered by remember { mutableStateOf<SettingsPage?>(null) }
+    LaunchedEffect(hovered) {
+        val row = hovered ?: return@LaunchedEffect
+        if (row == current.first()) return@LaunchedEffect
+        kotlinx.coroutines.delay(TwoPaneHoverMs)
+        onStack(listOf(row))
+    }
+    LaunchedEffect(linked) { if (linked != null) enter++ }
+    BackHandler(enabled = inPage) {
+        if (current.size > 1) { onStack(current.dropLast(1)); enter++ } else toList++
+    }
+    val pane = remember { FocusRequester() }
+    val toListNow by androidx.compose.runtime.rememberUpdatedState(toList)
+    // PanelFocus's retries, stopped by a Back to the list: a retry still running would pull the remote back in.
+    LaunchedEffect(enter) {
+        if (enter == 0) return@LaunchedEffect
+        val asked = toListNow
+        repeat(4) {
+            androidx.compose.runtime.withFrameNanos { }
+            if (toListNow != asked) return@LaunchedEffect
+            runCatching { pane.requestFocus(androidx.compose.ui.focus.FocusDirection.Enter) }
+            kotlinx.coroutines.delay(Tokens.Motion.focusMs.toLong())
+        }
+    }
+
+    androidx.compose.runtime.CompositionLocalProvider(LocalTwoPane provides true) {
+        Row(Modifier.fillMaxSize()) {
+            Box(Modifier.width(TvListPaneWidth).fillMaxHeight()) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalPaneSides provides (Tokens.Space.tvSafeH to Tokens.Space.l)) {
+                    SettingsHome(
+                        isTv = true,
+                        focusOn = shown.first().takeIf { toList > 0 },
+                        focusKey = toList,
+                        selected = shown.first(),
+                        onHover = { hovered = it },
+                        onOpen = { page -> if (page != current.first()) onStack(listOf(page)); enter++ },
+                    )
+                }
+            }
+            Box(Modifier.fillMaxHeight().width(Tokens.Size.hairline).background(Tokens.Colors.hairline))
+            Box(
+                Modifier.weight(1f).fillMaxHeight()
+                    .onFocusChanged { inPage = it.hasFocus }
+                    .focusRequester(pane),
+            ) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalPaneSides provides (Tokens.Space.xl to Tokens.Space.tvSafeH)) {
+                    val back: () -> Unit = { if (current.size > 1) { onStack(current.dropLast(1)); enter += 1 } else toList += 1 }
+                    val open: (SettingsPage) -> Unit = { page -> onStack(current + page); enter += 1 }
+                    androidx.compose.runtime.key(shown.last()) {
+                        when (val page = shown.last()) {
+                            SettingsPage.Store -> AddonStorePage(true, onBack = back)
+                            else -> SettingsDetail(page, true, onOpen = open, onBack = back)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** How long the remote rests on a list row before its page shows on the right. */
+private const val TwoPaneHoverMs = 220L
+
 // ─── Root ──────────────────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun SettingsHome(isTv: Boolean, focusOn: SettingsPage?, onOpen: (SettingsPage) -> Unit) {
+private fun SettingsHome(
+    isTv: Boolean,
+    focusOn: SettingsPage?,
+    onOpen: (SettingsPage) -> Unit,
+    focusKey: Any? = focusOn,
+    selected: SettingsPage? = null,
+    onHover: ((SettingsPage) -> Unit)? = null,
+) {
     val app = ReelApp.get(LocalContext.current)
     val sources = installedSources(app)
     val playback by app.playbackSettings.state.collectAsState()
@@ -259,13 +358,13 @@ private fun SettingsHome(isTv: Boolean, focusOn: SettingsPage?, onOpen: (Setting
 
     val requesters = remember { SettingsPage.entries.associateWith { FocusRequester() } }
     // Coming back up a level on TV: the remote lands on the row you opened.
-    if (isTv && focusOn != null) PanelFocus(requesters.getValue(focusOn), key = focusOn)
+    if (isTv && focusOn != null) PanelFocus(requesters.getValue(focusOn), key = focusKey)
     // In the side panel the remote starts on the first row.
     if (isTv && focusOn == null && LocalSettingsPanel.current) PanelFocus(requesters.getValue(GROUPS.first().second.first()))
 
     // The list opens scrolled to the row's group: a lazy list only composes what's on screen, so a row further down
     // (Phone & TV) had no node yet, every focus request missed, and Android put the remote on the rail behind the panel.
-    val listState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = homeListIndex(focusOn, isTv))
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = homeListIndex(focusOn ?: selected, isTv))
     PageList(isTv, state = listState) {
         item { PageTitle("Settings", null, isTv, onBack = null) }
         // The TV is always black & white, so it has no Appearance page.
@@ -276,7 +375,12 @@ private fun SettingsHome(isTv: Boolean, focusOn: SettingsPage?, onOpen: (Setting
                     ReelCard(Modifier.fillMaxWidth(), padding = Tokens.Space.xs, spacing = 0.dp) {
                         pages.forEachIndexed { i, page ->
                             if (i > 0) HorizontalDivider(Modifier.padding(start = 68.dp, end = Tokens.Space.l), thickness = Tokens.Size.hairline, color = Tokens.Colors.hairline)
-                            NavRow(page.icon, page.title, summary(page), Modifier.focusRequester(requesters.getValue(page))) { onOpen(page) }
+                            NavRow(
+                                page.icon, page.title, summary(page),
+                                Modifier.focusRequester(requesters.getValue(page))
+                                    .then(if (onHover != null) Modifier.onFocusChanged { if (it.isFocused) onHover(page) } else Modifier),
+                                selected = page == selected,
+                            ) { onOpen(page) }
                         }
                     }
                 }
@@ -315,10 +419,14 @@ private val TvSummary = Tokens.Type.label.copy(fontWeight = androidx.compose.ui.
 
 /** One row of the root list: icon tile, name, where it stands, chevron. The whole row opens the page. */
 @Composable
-private fun NavRow(icon: ImageVector, title: String, summary: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun NavRow(icon: ImageVector, title: String, summary: String, modifier: Modifier = Modifier, selected: Boolean = false, onClick: () -> Unit) {
     val tv = com.kirtanya.reel.ui.common.LocalIsTv.current
+    val twoPane = LocalTwoPane.current
     Row(
-        modifier.fillMaxWidth().focusCard(shape = RoundedCornerShape(Tokens.Radius.m), onClick = onClick)
+        modifier.fillMaxWidth()
+            // Two-pane: the row whose page is open stays marked while the remote is in the page.
+            .then(if (selected) Modifier.clip(RoundedCornerShape(Tokens.Radius.m)).background(Tokens.Colors.tonal) else Modifier)
+            .focusCard(shape = RoundedCornerShape(Tokens.Radius.m), onClick = onClick)
             .padding(horizontal = Tokens.Space.m, vertical = if (tv) Tokens.Space.m + Tokens.Space.xxs else Tokens.Space.m),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m),
@@ -329,7 +437,7 @@ private fun NavRow(icon: ImageVector, title: String, summary: String, modifier: 
             Text(title, style = if (tv) Tokens.Type.heading else Tokens.Type.label, color = Tokens.Colors.text)
             Text(summary, style = if (tv) TvSummary else Tokens.Type.caption, color = Tokens.Colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Tokens.Colors.textTertiary)
+        if (!twoPane) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Tokens.Colors.textTertiary)
     }
 }
 
@@ -353,12 +461,13 @@ internal fun PageList(
 ) {
     val panel = LocalSettingsPanel.current
     val side = if (panel) Tokens.Space.xl else if (isTv) Tokens.Space.tvSafeH else Tokens.Space.phoneGutter
+    val (start, end) = LocalPaneSides.current ?: (side to side)
     val list: @Composable () -> Unit = {
         LazyColumn(
             modifier.fillMaxSize(),
             state = state,
             contentPadding = PaddingValues(
-                start = side, end = side,
+                start = start, end = end,
                 top = if (isTv) (if (panel) Tokens.Space.tvSafeV else Tokens.Space.l) else 0.dp,
                 bottom = if (isTv) Tokens.Space.tvSafeV else Tokens.Space.bottomBarClearance + Tokens.Space.xl,
             ),
@@ -383,7 +492,7 @@ internal fun PageTitle(title: String, subtitle: String?, isTv: Boolean, onBack: 
     ) {
         if (onBack != null && !isTv) GlassIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack)
         Column(Modifier.weight(1f)) {
-            if (onBack != null && isTv) Text("Settings  ›", style = Tokens.Type.caption, color = Tokens.Colors.textSecondary)
+            if (onBack != null && isTv && !LocalTwoPane.current) Text("Settings  ›", style = Tokens.Type.caption, color = Tokens.Colors.textSecondary)
             // TV: the page name is the hero line, like a Netflix / Hotstar settings page.
             Text(title, style = if (isTv && onBack == null && !LocalSettingsPanel.current) Tokens.Type.hero else if (onBack == null) Tokens.Type.display else Tokens.Type.title, color = Tokens.Colors.text)
             if (subtitle != null) Text(subtitle, style = Tokens.Type.caption, color = Tokens.Colors.textSecondary)
@@ -448,7 +557,7 @@ private fun SettingsDetail(page: SettingsPage, isTv: Boolean, onOpen: (SettingsP
 
     // TV: the remote starts on the page's first control.
     val first = remember { FocusRequester() }
-    if (isTv) PanelFocus(first, key = page)
+    if (isTv && !LocalTwoPane.current) PanelFocus(first, key = page)
 
     val subtitle = when (page) {
         SettingsPage.Appearance -> "Light or dark, and the app's colour."

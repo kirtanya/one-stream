@@ -90,7 +90,8 @@ fun AddonStorePage(isTv: Boolean, onBack: () -> Unit) {
     var note by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val searchFocus = remember { FocusRequester() }
-    if (isTv) RequestFocusOnce(searchFocus)
+    // Two-pane settings: the page shows beside the list while the remote passes over its row; it takes focus only when entered.
+    if (isTv && !com.kirtanya.reel.ui.settings.LocalTwoPane.current) RequestFocusOnce(searchFocus)
 
     LaunchedEffect(Unit) {
         if (fixed?.store != null) return@LaunchedEffect
