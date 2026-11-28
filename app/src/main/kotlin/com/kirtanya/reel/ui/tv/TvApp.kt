@@ -82,9 +82,6 @@ import com.kirtanya.reel.ui.theme.Tokens
 /** The left rail's width: an icon button with room for the selected marker on its left and breathing space on its right. */
 val TvRailWidth = 88.dp
 
-/** Test tag on the rail while it is open (a solid panel over the page). */
-const val TV_RAIL_PANEL_TAG = "tv-rail-panel"
-
 /**
  * Left inset for tab pages that pad their own content by [Tokens.Space.tvSafeH] (Search, Downloads): their first
  * item then lands at the same x as Home's first card (the rail's width + [TvHomeSide]).
@@ -288,14 +285,12 @@ internal fun TvExitDialog(onExit: () -> Unit, onDismiss: () -> Unit) {
 }
 
 /**
- * The TV's left rail: seven icons (Search, Home, Categories, Movies, Shows, Downloads, Settings), vertically centred. Selected = white
+ * The TV's left rail: four icons (Home, Search, Downloads, Settings), each named underneath. Selected = white
  * icon + a small marker on its left, the rest grey; focus = a ring and a white icon. It's one focus group: ◄ from a
  * screen's first item enters on the selected icon, ► leaves to the screen ([contentFocus], which remembers where you
  * were), ▲ / ▼ past the ends stay put. Nothing animates (the ring fade is the shared focus fade).
  *
- * While any icon has focus the rail EXPANDS: each tab's name appears beside its icon on a solid panel. It is an overlay:
- * the rail keeps reporting [TvRailWidth] to its parent (the wrapper below lets the panel overflow to the right) so no
- * page moves, and the panel is drawn in the rail's own draw pass (no blur, no shadow, no layer, no animation).
+ * Each icon has its name in small text under it, always shown: the rail never expands or moves on focus.
  */
 @Composable
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
@@ -313,80 +308,57 @@ internal fun TvRail(
         )
     }
     val requesters = remember { items.associate { (tab, _) -> tab to (if (tab == Tab.Settings) settingsFocus else FocusRequester()) } }
-    var expanded by remember { mutableStateOf(false) }
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val panelPad = with(density) { Tokens.Space.s.toPx() }
-    val panelCorner = with(density) { Tokens.Radius.l.toPx() }
-    val railPanelColor = Tokens.Colors.surface1
-    // Outside: exactly the collapsed footprint, so the page beside it never moves. Inside the panel may be wider.
-    Box(modifier.width(TvRailWidth).wrapContentWidth(Alignment.Start, unbounded = true)) {
-        Column(
-            Modifier
-                .widthIn(min = TvRailWidth)
-                .drawBehind {
-                    if (expanded) {
-                        // Left corners start off-screen so only the right edge reads as rounded; it grows past the icons by
-                        // [panelPad] above and below so the first and last icon don't touch the edge.
-                        drawRoundRect(
-                            color = railPanelColor,
-                            topLeft = Offset(-panelCorner, -panelPad),
-                            size = Size(size.width + panelCorner, size.height + 2 * panelPad),
-                            cornerRadius = CornerRadius(panelCorner),
-                        )
-                    }
-                }
-                .focusProperties {
-                    enter = { requesters[selected] ?: requesters.getValue(Tab.Home) }
-                    // Only the four arrows are held in or sent on; a programmatic focus change (Exit) must pass, or a page that
-                    // lost focus could never hand it back.
-                    exit = { dir ->
-                        when (dir) {
-                            FocusDirection.Right -> contentFocus ?: FocusRequester.Cancel
-                            FocusDirection.Left, FocusDirection.Up, FocusDirection.Down -> FocusRequester.Cancel
-                            else -> FocusRequester.Default
-                        }
-                    }
-                }
-                .onFocusChanged { expanded = it.hasFocus }
-                // The open panel covers the page beside it: tagged so the design checks don't measure text hidden under it.
-                .then(if (expanded) Modifier.testTag(TV_RAIL_PANEL_TAG) else Modifier)
-                .focusGroup()
-                .padding(start = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(Tokens.Space.l),
-        ) {
-            items.forEach { (tab, icon) ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    // The selected marker: 3 × 16 dp, drawn only for the selected icon.
-                    Box(Modifier.width(3.dp).height(16.dp).then(if (tab == selected) Modifier.clip(CircleShape).background(Tokens.Colors.text) else Modifier))
-                    Spacer(Modifier.width(9.dp))
-                    RailIcon(icon, tab.label, selected = tab == selected, Modifier.focusRequester(requesters.getValue(tab))) { onSelect(tab) }
-                    if (expanded) {
-                        Text(
-                            tab.label,
-                            modifier = Modifier.padding(start = Tokens.Space.m, end = Tokens.Space.xl),
-                            style = Tokens.Type.heading,
-                            color = if (tab == selected) Tokens.Colors.text else Tokens.Colors.textSecondary,
-                            maxLines = 1,
-                        )
+    Column(
+        modifier
+            .width(TvRailWidth)
+            .focusProperties {
+                enter = { requesters[selected] ?: requesters.getValue(Tab.Home) }
+                // Only the four arrows are held in or sent on; a programmatic focus change (Exit) must pass, or a page that
+                // lost focus could never hand it back.
+                exit = { dir ->
+                    when (dir) {
+                        FocusDirection.Right -> contentFocus ?: FocusRequester.Cancel
+                        FocusDirection.Left, FocusDirection.Up, FocusDirection.Down -> FocusRequester.Cancel
+                        else -> FocusRequester.Default
                     }
                 }
             }
+            .focusGroup()
+            .padding(start = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Space.m),
+    ) {
+        items.forEach { (tab, icon) ->
+            RailItem(icon, tab.label, selected = tab == selected, Modifier.focusRequester(requesters.getValue(tab))) { onSelect(tab) }
         }
     }
 }
 
+/** One rail entry: the selected marker on the left, the icon (it takes focus and the ring) and its name under it. */
 @Composable
-private fun RailIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun RailItem(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     // Read here only: four small composables redraw on a focus move, nothing else.
     var focused by remember { mutableStateOf(false) }
-    Box(
-        modifier
-            .size(Tokens.Size.iconButton)
-            .onFocusChanged { focused = it.isFocused }
-            .focusCard(shape = CircleShape, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, label, tint = if (selected || focused) Tokens.Colors.text else Tokens.Colors.textSecondary, modifier = Modifier.size(22.dp))
+    val tint = if (selected || focused) Tokens.Colors.text else Tokens.Colors.textSecondary
+    Row(verticalAlignment = Alignment.Top) {
+        // The selected marker: 3 × 16 dp, beside the icon, drawn only for the selected tab.
+        Box(
+            Modifier.padding(top = (Tokens.Size.iconButton - 16.dp) / 2).width(3.dp).height(16.dp)
+                .then(if (selected) Modifier.clip(CircleShape).background(Tokens.Colors.text) else Modifier),
+        )
+        // 64 dp column: wide enough for "Download" in rail-label type, inside the 88 dp rail.
+        Column(Modifier.padding(start = 5.dp).width(64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                modifier
+                    .size(Tokens.Size.iconButton)
+                    .onFocusChanged { focused = it.isFocused }
+                    .focusCard(shape = CircleShape, onClick = onClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                // The label below names it; the icon itself stays silent so a reader doesn't say it twice.
+                Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
+            }
+            Text(label, modifier = Modifier.padding(top = 2.dp), style = Tokens.Type.railLabel, color = tint, maxLines = 1)
+        }
     }
 }
 

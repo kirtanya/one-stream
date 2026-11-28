@@ -203,6 +203,8 @@ object Tokens {
         val label = style(14, 20, FontWeight.Medium, 0.1f)
         /** Body small / label medium. */
         val caption = style(12, 16, FontWeight.Medium, 0.3f)
+        /** The TV rail's names under its icons: small, so the icons lead. */
+        val railLabel = style(10, 14, FontWeight.Medium, 0.3f)
     }
 
     object Motion {
