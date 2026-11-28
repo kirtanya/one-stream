@@ -192,3 +192,17 @@ object TitleDownload {
         return listOfNotNull(head, tail).joinToString(" · ")
     }
 }
+
+/**
+ * A download whose wanted bytes are all on disk is finished, whatever its torrent flags say. Seen on the TV: finished
+ * torrents came back from a restart paused (the night / home-network holds pause before the status is known), so the
+ * list said "Paused · 100%" and Resume did nothing (a finished torrent has nothing left to fetch).
+ */
+object DownloadDone {
+    fun complete(hasMetadata: Boolean, wantedBytes: Long, doneBytes: Long): Boolean =
+        hasMetadata && wantedBytes > 0 && doneBytes >= wantedBytes
+
+    /** Paused or "downloading" with everything there shows as finished; an error or a check in progress stays as it is. */
+    fun showAsFinished(paused: Boolean, downloading: Boolean, hasMetadata: Boolean, wantedBytes: Long, doneBytes: Long): Boolean =
+        (paused || downloading) && complete(hasMetadata, wantedBytes, doneBytes)
+}

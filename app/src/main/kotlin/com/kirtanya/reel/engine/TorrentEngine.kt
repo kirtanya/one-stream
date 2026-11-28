@@ -1755,7 +1755,7 @@ class TorrentEngine(private val context: Context) {
 
     /** The list row of a download whose USB disk is away: last seen name and progress, paused, with the plain notice (§24.5). */
     private fun waitingSnapshot(meta: TorrentMeta): TorrentSnapshot {
-        val done = meta.lastWanted > 0 && meta.lastDone >= meta.lastWanted
+        val done = com.kirtanya.reel.core.library.DownloadDone.complete(hasMetadata = true, wantedBytes = meta.lastWanted, doneBytes = meta.lastDone)
         return TorrentSnapshot(
             infoHash = meta.infoHash,
             name = meta.lastName ?: meta.infoHash.take(8),
@@ -1812,16 +1812,24 @@ class TorrentEngine(private val context: Context) {
         } + away).sortedByDescending { metas[it.infoHash]?.addedAt ?: 0 }
     }
 
-    private fun phaseOf(h: TorrentHandle, st: TorrentStatus): TorrentPhase = when {
-        st.errorCode().isError -> TorrentPhase.ERROR
-        h.getFlags().and_(TorrentFlags.PAUSED).non_zero() -> TorrentPhase.PAUSED
-        else -> when (st.state()) {
-            TorrentStatus.State.DOWNLOADING_METADATA -> TorrentPhase.METADATA
-            TorrentStatus.State.CHECKING_FILES, TorrentStatus.State.CHECKING_RESUME_DATA -> TorrentPhase.CHECKING
-            TorrentStatus.State.FINISHED -> TorrentPhase.FINISHED
-            TorrentStatus.State.SEEDING -> TorrentPhase.SEEDING
-            else -> TorrentPhase.DOWNLOADING
+    private fun phaseOf(h: TorrentHandle, st: TorrentStatus): TorrentPhase {
+        val raw = when {
+            st.errorCode().isError -> TorrentPhase.ERROR
+            h.getFlags().and_(TorrentFlags.PAUSED).non_zero() -> TorrentPhase.PAUSED
+            else -> when (st.state()) {
+                TorrentStatus.State.DOWNLOADING_METADATA -> TorrentPhase.METADATA
+                TorrentStatus.State.CHECKING_FILES, TorrentStatus.State.CHECKING_RESUME_DATA -> TorrentPhase.CHECKING
+                TorrentStatus.State.FINISHED -> TorrentPhase.FINISHED
+                TorrentStatus.State.SEEDING -> TorrentPhase.SEEDING
+                else -> TorrentPhase.DOWNLOADING
+            }
         }
+        // A paused torrent with every wanted byte on disk is a finished download, not "Paused · 100%".
+        val finished = com.kirtanya.reel.core.library.DownloadDone.showAsFinished(
+            paused = raw == TorrentPhase.PAUSED, downloading = raw == TorrentPhase.DOWNLOADING,
+            hasMetadata = st.hasMetadata(), wantedBytes = st.totalWanted(), doneBytes = st.totalWantedDone(),
+        )
+        return if (finished) TorrentPhase.FINISHED else raw
     }
 
     // ---------------------------------------------------------------- persistence
