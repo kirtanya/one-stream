@@ -30,6 +30,9 @@ class LineSpeedMeter(private val app: ReelApp) {
     val last: StateFlow<SpeedResult?> = _last.asStateFlow()
     private val _testing = MutableStateFlow(false)
     val testing: StateFlow<Boolean> = _testing.asStateFlow()
+    private val _failed = MutableStateFlow(false)
+    /** The last test could not finish (no internet, the endpoint refused): Settings says so instead of "Not tested yet". */
+    val failed: StateFlow<Boolean> = _failed.asStateFlow()
     private val mutex = Mutex()
     private val client by lazy {
         app.http.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS).build()
@@ -70,7 +73,7 @@ class LineSpeedMeter(private val app: ReelApp) {
             _last.value?.takeIf { it.at >= started }?.let { return@withLock it }
             _testing.value = true
             try {
-                withContext(Dispatchers.IO) { run(quick) }?.also { save(it) }
+                withContext(Dispatchers.IO) { run(quick) }.also { _failed.value = it == null }?.also { save(it) }
             } finally {
                 _testing.value = false
             }
@@ -88,25 +91,30 @@ class LineSpeedMeter(private val app: ReelApp) {
         }
         val duration = if (quick) LineSpeed.QUICK_TEST_MS else LineSpeed.FULL_TEST_MS
         val samples = ArrayList<Pair<Long, Long>>()
-        val call = client.newCall(Request.Builder().url("$BASE?bytes=${if (quick) QUICK_BYTES else FULL_BYTES}").build())
-        call.execute().use { response ->
-            if (!response.isSuccessful) return null
-            val input = response.body?.byteStream() ?: return null
-            val buf = ByteArray(64 * 1024)
-            val t0 = System.nanoTime()
-            var total = 0L
-            var lastSample = -LineSpeed.WINDOW_MS
-            samples += 0L to 0L
-            while (true) {
-                val n = input.read(buf)
-                val now = (System.nanoTime() - t0) / 1_000_000
-                if (n < 0) { samples += now to total; break }
-                total += n
-                if (now - lastSample >= 20) { samples += now to total; lastSample = now }
-                if (now >= duration) break
+        val buf = ByteArray(64 * 1024)
+        val t0 = System.nanoTime()
+        var total = 0L
+        var lastSample = -LineSpeed.WINDOW_MS
+        samples += 0L to 0L
+        // The endpoint refuses 100 MB or more (403): a fast line reads several pieces back to back until the time is up.
+        var now = 0L
+        while (now < duration) {
+            val call = client.newCall(Request.Builder().url("$BASE?bytes=$PIECE_BYTES").build())
+            call.execute().use { response ->
+                if (!response.isSuccessful) return null
+                val input = response.body?.byteStream() ?: return null
+                while (true) {
+                    val n = input.read(buf)
+                    now = (System.nanoTime() - t0) / 1_000_000
+                    if (n < 0) break
+                    total += n
+                    if (now - lastSample >= 20) { samples += now to total; lastSample = now }
+                    if (now >= duration) break
+                }
+                call.cancel()
             }
-            call.cancel()
         }
+        samples += now to total
         val mbps = LineSpeed.mbps(samples) ?: return null
         SpeedResult(mbps, LineSpeed.median(pings), System.currentTimeMillis(), network).also {
             Log.i(TAG, "line ${LineSpeed.summary(it)} (${if (quick) "quick" else "full"})")
@@ -144,7 +152,7 @@ class LineSpeedMeter(private val app: ReelApp) {
     companion object {
         private const val TAG = "LineSpeed"
         private const val BASE = "https://speed.cloudflare.com/__down"
-        private const val FULL_BYTES = 250_000_000L
-        private const val QUICK_BYTES = 60_000_000L
+        /** Just under the endpoint's 100 MB limit. */
+        private const val PIECE_BYTES = 99_000_000L
     }
 }

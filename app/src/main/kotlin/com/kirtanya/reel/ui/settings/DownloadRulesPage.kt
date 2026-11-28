@@ -41,13 +41,19 @@ private fun SpeedSection() {
     val app = com.kirtanya.reel.ReelApp.get(LocalContext.current)
     val last by app.lineSpeed.last.collectAsState()
     val testing by app.lineSpeed.testing.collectAsState()
+    val failed by app.lineSpeed.failed.collectAsState()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     Section("Internet speed", note = "Your internet's speed, not a download's. It sets how many downloads run at once, and is checked again each day on Wi-Fi.") {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
             Column(Modifier.weight(1f)) {
                 val r = last
                 Text(
-                    when { testing -> "Testing…"; r != null -> com.kirtanya.reel.core.net.LineSpeed.summary(r); else -> "Not tested yet" },
+                    when {
+                        testing -> "Testing…"
+                        failed -> "Couldn't test. Check the internet and try again"
+                        r != null -> com.kirtanya.reel.core.net.LineSpeed.summary(r)
+                        else -> "Not tested yet"
+                    },
                     style = Tokens.Type.label, color = Tokens.Colors.text,
                 )
                 Text(

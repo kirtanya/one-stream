@@ -5,6 +5,10 @@ Newest first. Each entry: date, decision, why, evidence. Add one whenever someth
 
 ---
 
+**2026-11-28 · Speed test works; TV Downloads header stays whole (0.16.29)**
+- The speed test never finished on the TV: Cloudflare's `__down` endpoint refuses 100 MB or more (403), and the test asked for 250 MB. It now reads 99 MB pieces back to back until the time is up, and a failed test says "Couldn't test. Check the internet and try again" instead of staying on "Not tested yet".
+- TV Downloads: moving up to Resume all scrolled the list only to the button's top and cut off the storage lines above it. Focus in the header now scrolls the list fully to the top.
+
 **2026-11-28 · Speed-aware downloads; Downloads grouped by show (0.16.28)**
 Phase B of `docs/WATCH_AND_DOWNLOAD_PLAN.md`. An internet speed test (`LineSpeed` in `:core`, `LineSpeedMeter` in the
 app): a timed HTTPS download from Cloudflare's speed endpoint, the 75th percentile of 250 ms windows after a 1 s

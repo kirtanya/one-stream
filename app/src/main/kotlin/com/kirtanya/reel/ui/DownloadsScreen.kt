@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.focus.onFocusChanged
+import kotlinx.coroutines.launch
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -174,9 +175,12 @@ fun DownloadsScreen(isTv: Boolean, onAdd: () -> Unit, onOpenDest: (com.kirtanya.
     Box(Modifier.fillMaxSize().background(Tokens.Colors.canvas)) {
         if (!isTv) AmbientGlow(Tokens.Colors.accent, strength = 0.28f)
         // TV: the page glides to the focused row over the shared glide time, not Compose's spring.
+        val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
         val list: @Composable () -> Unit = {
         LazyColumn(
-            Modifier.fillMaxSize().then(
+            state = listState,
+            modifier = Modifier.fillMaxSize().then(
                 if (isTv) Modifier
                     .onFocusChanged { tvFocus.listFocused = it.hasFocus }
                     .onPreviewKeyEvent { if (it.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) tvFocus.keys++; false }
@@ -186,7 +190,11 @@ fun DownloadsScreen(isTv: Boolean, onAdd: () -> Unit, onOpenDest: (com.kirtanya.
             verticalArrangement = Arrangement.spacedBy(if (isTv) Tokens.Space.xs else Tokens.Space.l),
         ) {
             if (isTv) item(key = "title", contentType = "title") {
-                TvHeader(torrents, cacheBytes, freeBytes, usbFree) { engine.trimCache(0) }
+                // Focus on Resume all / Clear shows the whole header: the glide alone would stop at the button's top
+                // and cut the storage lines above it.
+                Box(Modifier.onFocusChanged { if (it.hasFocus) scope.launch { listState.animateScrollToItem(0) } }) {
+                    TvHeader(torrents, cacheBytes, freeBytes, usbFree) { engine.trimCache(0) }
+                }
             } else item(key = "title", contentType = "title") {
                 Row(Modifier.then(if (isTv) Modifier else Modifier.statusBarsPadding()).padding(top = Tokens.Space.l), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
