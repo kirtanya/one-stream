@@ -223,7 +223,7 @@ private fun TitleBody(d: TitleDetails, initialSeason: Int?, onPlay: (Int?, Int?)
             if (d.seasons.isNotEmpty()) {
                 item(key = "seasons") {
                     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
-                        SectionHeader("Episodes", Modifier.padding(horizontal = gutter))
+                        SectionHeader("Episodes", Modifier.padding(horizontal = gutter), action = "Download episodes", onAction = { onOpenDest(Dest.DownloadEpisodes(d.summary.ref, season)) })
                         (episodes as? Load.Ready)?.let { SeasonDownloadLine(downloads, season, it.value.size, Modifier.padding(horizontal = gutter)) }
                         LazyRow(contentPadding = PaddingValues(horizontal = gutter), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
                             items(d.seasons, key = { it.number }) { s ->

@@ -62,13 +62,18 @@ class MyListDownloader(private val app: ReelApp) {
 
     private fun known(): List<KnownDownload> = app.knownDownloads()
 
-    /** Searches like the Sources page does and starts the ranker's top downloadable pick. */
-    private suspend fun downloadBest(d: TitleDetails, origin: DownloadOrigin) {
+    /** The Sources page's search for one film / episode, ranked for downloading; null when it timed out. */
+    internal suspend fun searchForDownload(d: TitleDetails, season: Int?, episode: Int?): com.kirtanya.reel.core.sources.SourceSearch? {
         app.sources.ensureReady()
-        val req = com.kirtanya.reel.ui.sources.requestFor(d, origin.season, origin.episode)
-        val search = withTimeoutOrNull(LauncherPage.SOURCES_TIMEOUT_MS) {
+        val req = com.kirtanya.reel.ui.sources.requestFor(d, season, episode)
+        return withTimeoutOrNull(LauncherPage.SOURCES_TIMEOUT_MS) {
             app.aggregator.search(req, app.sources.providers(), com.kirtanya.reel.ui.sources.rankPrefs(app, app.isTv, com.kirtanya.reel.ui.sources.wantedLanguages(app, d), forDownload = true)).first { it.done }
         }
+    }
+
+    /** Searches like the Sources page does and starts the ranker's top downloadable pick. */
+    private suspend fun downloadBest(d: TitleDetails, origin: DownloadOrigin) {
+        val search = searchForDownload(d, origin.season, origin.episode)
         // TV with the USB disk ready (docs/HOME_DISK.md §24.3): prefer a source under 4 GiB at the same or one-lower quality.
         val onUsb = withContext(Dispatchers.IO) { app.downloadPlacer.usbInPlay() }
         val source = search?.let { MyListDownload.bestToDownload(it.sources, underFatLimit = onUsb) }
@@ -88,9 +93,9 @@ class MyListDownloader(private val app: ReelApp) {
      * straight away; the phone sends it home when "At home" is what it remembered, else downloads on the phone, which
      * the network rule may hold or ask about (never the office network).
      */
-    private fun start(source: com.kirtanya.reel.core.sources.Source, origin: DownloadOrigin) {
+    internal fun start(source: com.kirtanya.reel.core.sources.Source, origin: DownloadOrigin, placeSrc: String = "mylist") {
         val label = origin.label
-        if (app.isTv || source.kind != SourceKind.TORRENT) return com.kirtanya.reel.ui.sources.download(app, source, label, origin, placeSrc = "mylist", automatic = true)
+        if (app.isTv || source.kind != SourceKind.TORRENT) return com.kirtanya.reel.ui.sources.download(app, source, label, origin, placeSrc = placeSrc, automatic = true)
         val home = app.home
         val atHomeOk = home.setUp && home.client.pairedTv() != null
         if (home.settings.value.downloadWhere == DownloadWhere.AT_HOME && atHomeOk) {

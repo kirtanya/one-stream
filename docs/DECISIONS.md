@@ -5,6 +5,11 @@ Newest first. Each entry: date, decision, why, evidence. Add one whenever someth
 
 ---
 
+**2026-11-28 · Download episodes: many at once, Auto or choose each (0.16.31)**
+- A show's page (TV: the round Download action; phone: "Download episodes" by the Episodes heading) and a show on Downloads ("+" on its group, or "Download more episodes" on an episode's More) open one picker: season tabs, every episode ticked or not, with downloaded / downloading / not-out-yet rows shown but not tickable. It opens on the season you were on; from Downloads, on the season after the last complete one you have. The new episodes of that season start ticked.
+- Sources: "Choose automatically" (default) searches each episode in turn exactly like the Sources page and takes the first source in the chosen quality (1080p falls back to 720p, then the top pick; 720p the other way; or Best available), never one torrent for two episodes, under 4 GiB when the USB disk is in play. Progress shows on the picker; episodes with no source get a Choose button. "I'll choose each" opens the Sources page for every episode in turn ("Episode 2 of 6"), moving on once that episode is downloading, with Skip and "Pick the rest for me".
+- Why one search at a time: the TV's CPU and the addons' rate limits; a season of 10 takes about a minute and runs in the background. Logic in `core/library/BulkDownload.kt` (tested), the run in `data/BulkDownloader.kt`.
+
 **2026-11-28 · TV Settings in two panes (0.16.30)**
 - Like a tablet: the grouped list on the left (400 dp), the page of the row the remote is on to the right. The page shows after the remote rests on a row for 220 ms, so passing over rows costs nothing. OK or Right goes into the page; Back goes up a level (Addon store → Addons), then to the list row; Back on the list leaves Settings. The open row stays marked while you're in its page.
 - Pages in the right pane don't take focus by themselves (the Addon store's search box used to grab it and open the keyboard as the remote passed over). The phone keeps its one-page-at-a-time Settings.

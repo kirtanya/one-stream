@@ -104,6 +104,8 @@ fun PhoneApp(
     // "When I add to My list → Ask which source": the Sources page in download mode.
     val myListAsks = LocalContext.current.let { ReelApp.get(it).myListDownloader.asks }
     LaunchedEffect(Unit) { myListAsks.collect { nav.open(it) } }
+    val bulkAsks = com.kirtanya.reel.ReelApp.get(LocalContext.current).bulkDownloader.asks
+    LaunchedEffect(Unit) { bulkAsks.collect { nav.open(it) } }
 
     // An outer host wins (screen renders put one in to show the Undo state).
     val undo = com.kirtanya.reel.ui.common.LocalUndo.current ?: com.kirtanya.reel.ui.common.rememberUndoHost()
@@ -122,6 +124,7 @@ fun PhoneApp(
                 }
                 is Dest.Sources -> SourcesScreen(screen.ref, screen.season, screen.episode, isTv = false, onBack = back, download = screen.download, replacing = screen.replacing, resumeAtMs = screen.resumeAtMs, addedToList = screen.addedToList, onPlayed = { nav.leaveForTitle(screen) })
                 is Dest.Collection -> saveable.SaveableStateProvider(collectionKey(screen)) { CollectionScreen(screen, isTv = false, onBack = back, onOpen = openTitle) }
+                is Dest.DownloadEpisodes -> com.kirtanya.reel.ui.title.DownloadEpisodesScreen(screen, isTv = false, onBack = back, onOpenDest = open)
                 is Dest.Person -> saveable.SaveableStateProvider("person:${screen.id}") { PersonScreen(screen, isTv = false, onBack = back, onOpen = openTitle) }
                 // Categories is a TV page; the phone never opens one.
                 is Dest.Category, is Dest.Chart -> Unit

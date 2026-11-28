@@ -275,6 +275,7 @@ fun DownloadsScreen(isTv: Boolean, onAdd: () -> Unit, onOpenDest: (com.kirtanya.
                             ShowRow(
                                 entry, origins[entry.items.first().infoHash.lowercase()], isOpen, isTv,
                                 onToggle = { toggleShow(entry.tmdbId) }, onDeleteAll = { confirmDeleteShow = entry }, modifier = Modifier.animateItem(),
+                                onMore = { onOpenDest(com.kirtanya.reel.ui.nav.Dest.DownloadEpisodes(com.kirtanya.reel.core.tmdb.TitleRef(com.kirtanya.reel.core.tmdb.MediaType.TV, entry.tmdbId))) },
                             )
                         }
                     }
@@ -310,6 +311,12 @@ fun DownloadsScreen(isTv: Boolean, onAdd: () -> Unit, onOpenDest: (com.kirtanya.
                     more = null
                     val type = if (o.type == com.kirtanya.reel.core.tmdb.MediaType.TV.path) com.kirtanya.reel.core.tmdb.MediaType.TV else com.kirtanya.reel.core.tmdb.MediaType.MOVIE
                     onOpenDest(com.kirtanya.reel.ui.nav.Dest.Title(com.kirtanya.reel.core.tmdb.TitleRef(type, o.tmdbId)))
+                }
+            },
+            onMoreEpisodes = origin?.takeIf { it.type == com.kirtanya.reel.core.tmdb.MediaType.TV.path && it.episode != null }?.let { o ->
+                {
+                    more = null
+                    onOpenDest(com.kirtanya.reel.ui.nav.Dest.DownloadEpisodes(com.kirtanya.reel.core.tmdb.TitleRef(com.kirtanya.reel.core.tmdb.MediaType.TV, o.tmdbId)))
                 }
             },
         )
@@ -575,7 +582,7 @@ private val SHOW_INDENT = Tokens.Space.xl
 @Composable
 private fun ShowRow(
     show: com.kirtanya.reel.core.library.DownloadGroups.Show<TorrentSnapshot>, origin: com.kirtanya.reel.core.library.DownloadOrigin?, isOpen: Boolean, tv: Boolean,
-    onToggle: () -> Unit, onDeleteAll: () -> Unit, modifier: Modifier = Modifier,
+    onToggle: () -> Unit, onDeleteAll: () -> Unit, modifier: Modifier = Modifier, onMore: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val items = show.items
@@ -619,6 +626,7 @@ private fun ShowRow(
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s, Alignment.End), verticalAlignment = Alignment.CenterVertically,
             ) {
                 ReelButton(toggleLabel, onToggle, kind = ButtonKind.Secondary, icon = toggleIcon)
+                GlassIconButton(Icons.Rounded.Add, "Download more episodes", onMore)
                 PauseOrResume()
                 GlassIconButton(Icons.Rounded.Delete, "Delete all episodes", onDeleteAll)
             }
@@ -634,6 +642,7 @@ private fun ShowRow(
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m), verticalAlignment = Alignment.CenterVertically) {
             ReelButton(toggleLabel, onToggle, kind = ButtonKind.Ghost, icon = toggleIcon)
             Spacer(Modifier.weight(1f))
+            GlassIconButton(Icons.Rounded.Add, "Download more episodes", onMore)
             PauseOrResume()
             GlassIconButton(Icons.Rounded.Delete, "Delete all episodes", onDeleteAll)
         }
@@ -854,6 +863,8 @@ internal fun MoreDialog(
     onDismiss: () -> Unit,
     /** Downloads started from a title's sources know their film / show: open its page. */
     onGoToTitle: (() -> Unit)? = null,
+    /** An episode's download: the picker for the show's other episodes. */
+    onMoreEpisodes: (() -> Unit)? = null,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -867,6 +878,7 @@ internal fun MoreDialog(
                     Text("Change source works for downloads started from a title's sources.", style = Tokens.Type.caption, color = Tokens.Colors.textSecondary)
                 }
                 if (!t.http && t.mode == TorrentMode.DOWNLOAD) ReelButton("Don't keep", onKeepAsCache, Modifier.fillMaxWidth(), kind = ButtonKind.Secondary, icon = Icons.Rounded.Theaters)
+                onMoreEpisodes?.let { ReelButton("Download more episodes", it, Modifier.fillMaxWidth(), kind = ButtonKind.Secondary, icon = Icons.Rounded.Add) }
                 onGoToTitle?.let { ReelButton("Go to title", it, Modifier.fillMaxWidth(), kind = ButtonKind.Secondary, icon = Icons.Rounded.Info) }
             }
         },

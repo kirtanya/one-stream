@@ -54,6 +54,9 @@ sealed interface Dest {
         val genreType: com.kirtanya.reel.core.tmdb.MediaType? = null,
     ) : Dest
 
+    /** Tick episodes of a show and download them all at once ([season] = the one it opens on; null = after what's downloaded). */
+    data class DownloadEpisodes(val ref: TitleRef, val season: Int? = null) : Dest
+
     /** TV: the films and shows of one Categories tile (a genre of both kinds, or an original language). */
     data class Category(val category: com.kirtanya.reel.core.browse.Category) : Dest
 

@@ -58,6 +58,7 @@ class ReelApp : Application(), SingletonImageLoader.Factory {
     val nextPrefetch by lazy { com.kirtanya.reel.data.NextEpisodePrefetcher(this) }
     /** "When I add to My list": ask which source / download the best / nothing. */
     val myListDownloader by lazy { com.kirtanya.reel.data.MyListDownloader(this) }
+    val bulkDownloader by lazy { com.kirtanya.reel.data.BulkDownloader(this) }
     /** Films and episodes that are completely downloaded (the "Downloaded" badge). */
     val downloaded by lazy { com.kirtanya.reel.data.DownloadedStore(this) }
     /** The phone as the TV's remote (wake + "Send to TV"). */

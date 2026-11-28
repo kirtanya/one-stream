@@ -166,6 +166,8 @@ fun TvApp(
     // "When I add to My list → Ask which source": the Sources page in download mode.
     val myListAsks = com.kirtanya.reel.ReelApp.get(LocalContext.current).myListDownloader.asks
     LaunchedEffect(Unit) { myListAsks.collect { nav.open(it) } }
+    val bulkAsks = com.kirtanya.reel.ReelApp.get(LocalContext.current).bulkDownloader.asks
+    LaunchedEffect(Unit) { bulkAsks.collect { nav.open(it) } }
     Box(Modifier.fillMaxSize().background(Tokens.Colors.canvas).idleWatch(idle).focusRingHost()) {
         // Screen to screen: the old one goes at once, the new one fades in over [TvMotion.pageEnterMs]. A plain `when`
         // keyed on the screen (not AnimatedContent): no second screen composed during the fade, no transition scope; each
@@ -181,6 +183,7 @@ fun TvApp(
                 is Dest.Collection -> saveable.SaveableStateProvider(com.kirtanya.reel.ui.phone.collectionKey(screen)) { CollectionScreen(screen, isTv = true, onBack = back, onOpen = openTitle) }
                 is Dest.Category -> saveable.SaveableStateProvider("category:${screen.category.key}") { TvCategoryPage(screen, onOpen = openTitle) }
                 is Dest.Chart -> saveable.SaveableStateProvider(screen.chart.key) { TvChartPage(screen, onOpen = openTitle) }
+                is Dest.DownloadEpisodes -> com.kirtanya.reel.ui.title.DownloadEpisodesScreen(screen, isTv = true, onBack = back, onOpenDest = open)
                 is Dest.Person -> saveable.SaveableStateProvider("person:${screen.id}") { com.kirtanya.reel.ui.common.PersonScreen(screen, isTv = true, onBack = back, onOpen = openTitle) }
                 is Dest.ImdbTitle -> com.kirtanya.reel.ui.title.ImdbTitleLookup(screen, isTv = true, onBack = back, onResolved = { nav.replace(screen, Dest.Title(it)) })
                 is Dest.Cast -> com.kirtanya.reel.ui.sources.CastScreen(

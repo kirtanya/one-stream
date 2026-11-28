@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.ui.input.key.Key
@@ -284,6 +285,8 @@ private fun TvTitleBody(d: TitleDetails, initialSeason: Int?, onOpen: (TitleSumm
                                 // Round icons beside it, so a long "Resume S2 E8 · 30 min left" still fits on the half page.
                                 d.trailer?.let { t -> RoundAction(Icons.Rounded.Movie, "Trailer") { openVideo(context, t) } }
                                 RoundAction(watchlistIcon(saved), if (saved) "In My list" else "My list", toggleSaved)
+                                // Any episodes of any season at once (the picker: tick them, Auto or choose each source).
+                                if (isShow) RoundAction(Icons.Rounded.Download, "Download") { onOpenDest(Dest.DownloadEpisodes(d.summary.ref, season)) }
                                 // The whole film or show (every aired episode).
                                 RoundAction(if (watchedAll) Icons.Rounded.Check else Icons.Rounded.Visibility, if (watchedAll) "Watched" else "Mark watched", toggleWatched)
                             }

@@ -66,6 +66,7 @@ import com.kirtanya.reel.core.tmdb.TitleDetails
 import com.kirtanya.reel.core.tmdb.TitleRef
 import com.kirtanya.reel.core.tmdb.TmdbImages
 import com.kirtanya.reel.engine.TorrentPhase
+import com.kirtanya.reel.data.knownDownloads
 import com.kirtanya.reel.ui.common.ButtonKind
 import com.kirtanya.reel.ui.common.EmptyState
 import com.kirtanya.reel.ui.common.GlassIconButton
@@ -156,6 +157,23 @@ private fun SourcesBody(d: TitleDetails, season: Int?, episode: Int?, isTv: Bool
     var confirm by remember { mutableStateOf<Source?>(null) }
 
     val app = ReelApp.get(context)
+    // "Download episodes → I'll choose each": this page is one step of the run. It moves on once this episode is
+    // downloading (whichever route the pick took: phone home gate, network ask), Skip moves on, Back drops the rest.
+    val bulk = app.bulkDownloader
+    val eachRun by bulk.each.collectAsState()
+    val inRun = eachRun.let { it != null && it.ref == d.summary.ref && it.current == epNumber && replacing == null }
+    if (inRun) {
+        LaunchedEffect(origin) {
+            while (true) {
+                kotlinx.coroutines.delay(500)
+                if (com.kirtanya.reel.core.library.MyListDownload.alreadyDownloading(origin, app.knownDownloads())) {
+                    onDone(); bulk.advance(picked = true); break
+                }
+            }
+        }
+        androidx.activity.compose.BackHandler { bulk.cancelEach(); onDone() }
+    }
+    val bulkStep = eachRun?.takeIf { inRun }?.let { "Episode ${it.position} of ${it.total}" }
     // The user's own marks and history: favourite / starred sources, what was played last, what's downloaded.
     val marks by app.sourceMarks.marks.collectAsState()
     val historyEntries by app.history.entries.collectAsState()
@@ -251,7 +269,16 @@ private fun SourcesBody(d: TitleDetails, season: Int?, episode: Int?, isTv: Bool
             contentPadding = PaddingValues(bottom = bottom),
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.m),
         ) {
-            item(key = "header") { Header(d, epNumber, ep?.name, art, action, isTv, side, maxWidth, addedToList) }
+            item(key = "header") { Header(d, epNumber, ep?.name, art, action, isTv, side, maxWidth, addedToList, bulkStep) }
+            if (bulkStep != null) item(key = "bulk") {
+                androidx.compose.foundation.layout.FlowRow(
+                    Modifier.padding(horizontal = side).widthIn(max = maxWidth),
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+                ) {
+                    ReelButton("Skip this episode", { onDone(); bulk.advance(picked = false) }, kind = ButtonKind.Ghost)
+                    ReelButton("Pick the rest for me", { onDone(); bulk.autoRest(d, com.kirtanya.reel.core.library.BulkQuality.FHD) }, kind = ButtonKind.Ghost)
+                }
+            }
             item(key = "mode") {
                 Column(Modifier.padding(horizontal = side).widthIn(max = maxWidth), verticalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
                     if (replacing == null) {
@@ -393,13 +420,19 @@ private fun Header(
     side: androidx.compose.ui.unit.Dp,
     maxWidth: androidx.compose.ui.unit.Dp,
     addedToList: Boolean = false,
+    /** "Episode 2 of 6" during a "choose each" bulk download. */
+    bulkStep: String? = null,
 ) {
     val heading = @Composable {
         Column(Modifier.widthIn(max = maxWidth), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
             Text(
                 when (action) {
                     SourceAction.PLAY -> "Choose a source to play"
-                    SourceAction.DOWNLOAD -> if (addedToList) "Added to My list. Choose a source to download" else "Choose a source to download"
+                    SourceAction.DOWNLOAD -> when {
+                        bulkStep != null -> "$bulkStep · choose a source to download"
+                        addedToList -> "Added to My list. Choose a source to download"
+                        else -> "Choose a source to download"
+                    }
                     SourceAction.REPLACE -> "Choose a new source for this download"
                 },
                 // On the picture: full text colour, like the title and episode under it.
