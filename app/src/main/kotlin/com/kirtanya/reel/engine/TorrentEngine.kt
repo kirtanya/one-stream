@@ -244,7 +244,10 @@ class TorrentEngine(private val context: Context) {
         // The saved DHT routing table and node id make the first peer lookups fast after a restart.
         val saved = runCatching { sessionStateFile.takeIf { it.isFile }?.readBytes()?.let { SessionParams(it) } }.getOrNull()
         val params = saved ?: SessionParams()
-        params.setSettings(settingsPack(SessionTuning.of(formFactor, disk)))
+        // Downloads at once from the line's last measured speed (docs/WATCH_AND_DOWNLOAD_PLAN.md B3).
+        val parallel = runCatching { com.kirtanya.reel.ReelApp.get(context).lineSpeed.parallelDownloads() }.getOrNull()
+        val tuning = SessionTuning.of(formFactor, disk).let { t -> if (parallel != null) t.copy(activeDownloads = parallel) else t }
+        params.setSettings(settingsPack(tuning))
         // libtorrent 2's memory-mapped disk I/O can exhaust a 32-bit address space (the TV).
         if (disk == DiskBackend.POSIX) params.setPosixDiskIO()
         Log.i(TAG, "session state ${if (saved != null) "restored" else "fresh"}")
@@ -1588,6 +1591,15 @@ class TorrentEngine(private val context: Context) {
         if (s.signals.fresh(now) && s.signals.playWhenReady) return true
         if (s.readers.values.any { it.kind == ReaderKind.HTTP }) return true
         return System.currentTimeMillis() - s.lastHttpActivityAt < 10_000
+    }
+
+    /** libtorrent's queue: how many downloads move at once (the rest wait their turn). Applied live. */
+    fun setActiveDownloads(n: Int) {
+        if (!started) return
+        scope.launch {
+            runCatching { session.applySettings(SettingsPack().apply { activeDownloads(n.coerceAtLeast(1)) }) }
+                .onSuccess { EngineStats.log("queue", mapOf("active" to n)) }
+        }
     }
 
     /** Speed cap while watching (§8.3 B), every 2 s on the engine thread. */

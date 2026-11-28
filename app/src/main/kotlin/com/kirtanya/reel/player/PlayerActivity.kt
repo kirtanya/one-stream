@@ -573,7 +573,11 @@ class PlayerActivity : ComponentActivity(), com.kirtanya.reel.report.ReportCente
                     if (hash != null) {
                         // A torrent: the info card before the first frame; after it, the chip for a blink (a seek) and the card for a stall.
                         bufferWanted = true
-                        if (!firstFrameShown) showBuffer() else status.apply { text = "Buffering…"; visibility = View.VISIBLE }
+                        checkLine()
+                        if (!firstFrameShown) showBuffer() else status.apply {
+                            text = "Buffering…" + (lineMbps?.let { " · internet ${com.kirtanya.reel.core.net.LineSpeed.label(it)}" } ?: "")
+                            visibility = View.VISIBLE
+                        }
                     }
                     stats { it.bufferingStart(now()) }
                 }
@@ -1166,11 +1170,34 @@ class PlayerActivity : ComponentActivity(), com.kirtanya.reel.report.ReportCente
     /** Draws the card from the latest sample ([countdown]: the switch question instead of the stage). */
     private fun showBuffer(countdown: BufferCountdown? = null, overVideo: Boolean = false) {
         val ahead = if (overVideo) player?.let { (it.bufferedPosition - it.currentPosition).coerceAtLeast(0) } else null
-        val info = com.kirtanya.reel.core.player.BufferInfoBuilder.build(
-            playback.source, preparedStream?.file?.size, lastSample, bufferBaseline, bufferTarget, rebufferAheadMs = ahead,
+        val fileSize = preparedStream?.file?.size
+        val need = com.kirtanya.reel.core.stream.PlayerBuffers.rate(
+            fileSize ?: playback.source.sizeBytes, player?.duration?.takeIf { it > 0 }, playback.source.quality.label,
         )
+        val info = com.kirtanya.reel.core.player.BufferInfoBuilder.build(
+            playback.source, fileSize, lastSample, bufferBaseline, bufferTarget, rebufferAheadMs = ahead,
+        ).copy(lineNote = com.kirtanya.reel.core.net.LineSpeed.bufferingLine(lineMbps, need, lastSample.downBps))
         status.visibility = View.GONE
         overlays.bindBuffer(info, countdown, overVideo)
+    }
+
+    /** The line's speed for the buffering card and chip (docs/WATCH_AND_DOWNLOAD_PLAN.md B2). */
+    private var lineMbps: Double? = null
+    private var lineChecked = false
+
+    /**
+     * Once per player: the last speed test when it is recent and from this network; otherwise a 3 s test (it shares
+     * the line with the stream for those seconds, which is why a recent result is used whenever there is one).
+     */
+    private fun checkLine() {
+        if (lineChecked || localFile) return
+        lineChecked = true
+        val meter = ReelApp.get(this).lineSpeed
+        val network = meter.networkKey()
+        val last = meter.last.value
+        lineMbps = last?.takeIf { it.network == network }?.mbps
+        if (com.kirtanya.reel.core.net.LineSpeed.freshForPlayer(last, System.currentTimeMillis(), network)) return
+        lifecycleScope.launch { meter.measure(quick = true)?.let { lineMbps = it.mbps } }
     }
 
     private fun hideBuffer() {

@@ -34,6 +34,8 @@ data class BufferInfo(
     val stats: List<Pair<String, String>>,
     val progress: Float?,
     val progressText: String?,
+    /** "Your internet: 38 Mbps · this video needs ~8.0 Mbps" (LineSpeed.bufferingLine), or null. */
+    val lineNote: String? = null,
 )
 
 object BufferInfoBuilder {

@@ -5,6 +5,18 @@ Newest first. Each entry: date, decision, why, evidence. Add one whenever someth
 
 ---
 
+**2026-11-28 · Speed-aware downloads; Downloads grouped by show (0.16.28)**
+Phase B of `docs/WATCH_AND_DOWNLOAD_PLAN.md`. An internet speed test (`LineSpeed` in `:core`, `LineSpeedMeter` in the
+app): a timed HTTPS download from Cloudflare's speed endpoint, the 75th percentile of 250 ms windows after a 1 s
+warm-up; re-tested by itself daily or on a new network, only on Wi-Fi / Ethernet and never while a player is open.
+Shown in Settings → Storage ("Test speed") and on the Downloads header. Parallel downloads follow it (< 10 Mbps → 1,
+10–40 → 2, 40–100 → 3, > 100 → 4, TV max 3) for libtorrent and HTTP. The buffering card says whether your internet or
+the source is the slow part. "Group them together… the whole grouping and the tree structure": a show with 2+
+downloads is one row (summary, overall progress, Show episodes / Resume or Pause all / Delete all) that opens into
+season headers and episodes (`DownloadGroups`, `GroupedDownloadsTest`). 0.16.27 never shipped: its phone Resume all
+row pushed the last card's buttons off the screen edge (8 touch-area failures); Resume all now leads the filter row
+instead of growing the baseline.
+
 **2026-11-28 · TV Settings is a full page; the network hold is not a pause; watch & download plan**
 "It keeps jumping out of the side screen… make it full screen." Settings is a rail tab like Downloads (the 384 dp panel
 and its focus trap are gone). Back from the player lands on the title page: the Sources page gives way to the title once

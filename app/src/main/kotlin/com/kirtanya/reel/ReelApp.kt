@@ -66,6 +66,10 @@ class ReelApp : Application(), SingletonImageLoader.Factory {
     /** Which title / episode each download is for (Downloads → Change source). */
     /** Direct (debrid / HTTP) downloads, our own downloader (docs/HOME_DISK.md §25). */
     val httpDownloads by lazy { com.kirtanya.reel.download.HttpDownloader(this) }
+    /** The internet speed check (docs/WATCH_AND_DOWNLOAD_PLAN.md B1–B3). */
+    val lineSpeed by lazy { com.kirtanya.reel.net.LineSpeedMeter(this) }
+    /** Player screens open now: the automatic speed test never runs under one. */
+    val startedPlayers = java.util.concurrent.atomic.AtomicInteger()
 
     /** Every download the app knows: the engine's torrents (once it exists) and the direct ones, as the screens see them. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -104,8 +108,14 @@ class ReelApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
-            override fun onActivityStarted(activity: android.app.Activity) { startedActivities.incrementAndGet() }
-            override fun onActivityStopped(activity: android.app.Activity) { startedActivities.decrementAndGet() }
+            override fun onActivityStarted(activity: android.app.Activity) {
+                startedActivities.incrementAndGet()
+                if (activity is com.kirtanya.reel.player.PlayerActivity) startedPlayers.incrementAndGet()
+            }
+            override fun onActivityStopped(activity: android.app.Activity) {
+                startedActivities.decrementAndGet()
+                if (activity is com.kirtanya.reel.player.PlayerActivity) startedPlayers.decrementAndGet()
+            }
             override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) {}
             override fun onActivityResumed(activity: android.app.Activity) {}
             override fun onActivityPaused(activity: android.app.Activity) {}
@@ -125,6 +135,15 @@ class ReelApp : Application(), SingletonImageLoader.Factory {
         autoDownloader.start()
         // Direct downloads that were running when the app stopped carry on (no engine needed).
         appScope.launch { httpDownloads.start() }
+        // Downloads at once follow the line's measured speed (B3), for torrents and direct downloads alike.
+        appScope.launch {
+            lineSpeed.last.collect {
+                val n = lineSpeed.parallelDownloads()
+                httpDownloads.setMaxParallel(n)
+                engineIfCreated?.setActiveDownloads(n)
+            }
+        }
+        lineSpeed.startAuto()
         // Before anything can start the engine: the P2P network rule must hold downloads from the first moment.
         home.start()
         if (isTv) tvSync.start() else phoneSync.start()

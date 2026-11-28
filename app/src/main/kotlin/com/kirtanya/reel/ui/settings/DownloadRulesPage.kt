@@ -8,6 +8,8 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Speed
+import kotlinx.coroutines.launch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -28,8 +30,38 @@ import com.kirtanya.reel.ui.theme.Tokens
  * (docs/STREAMING_V2.md §8.3). Plays are never held or slowed by these.
  */
 internal fun LazyListScope.downloadRulesItems(@Suppress("UNUSED_PARAMETER") isTv: Boolean) {
+    item(key = "rules-speed") { SpeedSection() }
     item(key = "rules-night") { NightSection() }
     item(key = "rules-watch") { WatchCapSection() }
+}
+
+/** The internet speed check (docs/WATCH_AND_DOWNLOAD_PLAN.md B1): the line's speed, and the downloads-at-once it sets. */
+@Composable
+private fun SpeedSection() {
+    val app = com.kirtanya.reel.ReelApp.get(LocalContext.current)
+    val last by app.lineSpeed.last.collectAsState()
+    val testing by app.lineSpeed.testing.collectAsState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    Section("Internet speed", note = "Your internet's speed, not a download's. It sets how many downloads run at once, and is checked again each day on Wi-Fi.") {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
+            Column(Modifier.weight(1f)) {
+                val r = last
+                Text(
+                    when { testing -> "Testing…"; r != null -> com.kirtanya.reel.core.net.LineSpeed.summary(r); else -> "Not tested yet" },
+                    style = Tokens.Type.label, color = Tokens.Colors.text,
+                )
+                Text(
+                    "Downloads at once: ${app.lineSpeed.parallelDownloads()}" +
+                        (r?.let { " · tested " + android.text.format.DateUtils.getRelativeTimeSpanString(it.at, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS) } ?: ""),
+                    style = Tokens.Type.caption, color = Tokens.Colors.textSecondary,
+                )
+            }
+            ReelButton(
+                if (testing) "Testing…" else "Test speed", { if (!testing) scope.launch { app.lineSpeed.measure() } },
+                kind = ButtonKind.Secondary, icon = Icons.Rounded.Speed,
+            )
+        }
+    }
 }
 
 @Composable

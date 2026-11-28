@@ -278,8 +278,9 @@ internal class PlayerOverlays(private val context: Context, private val font: (B
         bufferHeadline.text = countdown?.let { com.kirtanya.reel.core.player.SourcePatience.countdownText(it.secondsLeft) } ?: info.stage.label
         bufferFacts.text = info.facts
         bufferFacts.visibility = if (info.facts.isBlank()) View.GONE else View.VISIBLE
-        bufferNote.text = countdown?.let { c -> listOfNotNull(c.reason, c.next?.let { "Next: $it" }).joinToString("\n") }.orEmpty()
-        bufferNote.visibility = if (countdown == null) View.GONE else View.VISIBLE
+        // The switch question's reason, else what the internet can do against what this video needs.
+        bufferNote.text = countdown?.let { c -> listOfNotNull(c.reason, c.next?.let { "Next: $it" }).joinToString("\n") } ?: info.lineNote.orEmpty()
+        bufferNote.visibility = if (bufferNote.text.isNullOrBlank()) View.GONE else View.VISIBLE
         statValues.indices.forEach { i ->
             val stat = info.stats.getOrNull(i)
             statValues[i].text = stat?.second.orEmpty()

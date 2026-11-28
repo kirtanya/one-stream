@@ -24,9 +24,10 @@ fallback for titles you haven't downloaded.
 ## Phase B: speed-aware downloading
 | # | Feature | How |
 |---|---|---|
-| B1 | **Internet speed test** in Settings → Downloads (a "Test speed" row: Mbps down, ping), and shown on the Downloads page header. | A timed HTTPS download from a CDN speed file (Cloudflare `speed.cloudflare.com/__down`), 10 s, median of chunks. Not the torrent speed: the line's capacity. |
-| B2 | **Speed shown while buffering**: under the spinner, "Your internet: 38 Mbps · this source needs ~12". | The last speed-test result (cached, 30 min) plus the live engine rate. A quick 3 s probe starts if there's no recent test. |
+| B1 | **Internet speed test** in Settings → Storage (a "Test speed" row: Mbps down, ping), and shown on the Downloads page header. | A timed HTTPS download from Cloudflare's speed endpoint (`speed.cloudflare.com/__down`), 10 s; the 75th percentile of 250 ms windows after a 1 s warm-up. Re-tested by itself daily or on a new network (at least 10 min apart), only on Wi-Fi / Ethernet, never during playback. Not the torrent speed: the line's capacity. |
+| B2 | **Speed shown while buffering**: on the buffering card, "Your internet: 38 Mbps · this video needs ~8 Mbps", plus which side is slow (your internet or the source). The mid-film chip reads "Buffering… · internet 38 Mbps". | The last test from this network when under 6 h old (a test while buffering shares the line with the stream), else one 3 s test per player. |
 | B3 | **Parallel downloads follow the line speed**: < 10 Mbps → 1, 10–40 → 2, 40–100 → 3, > 100 → 4 (TV max 3, its CPU and disk). | `SessionTuning.activeDownloads` becomes a function of the measured speed; HTTP `MAX_PARALLEL` too. Re-measured daily and after a network change. |
+| B4 | **Downloads grouped by show**: a show with 2+ downloads is one row (backdrop, "2 seasons · 14 episodes · 9 ready", overall progress) with Show episodes, Resume / Pause all and Delete all; open, it lists season headers and the episode rows. | `DownloadGroups` in `:core`; which shows are open survives leaving the page. |
 
 ## Phase C: watching = downloading
 | # | Feature | How |

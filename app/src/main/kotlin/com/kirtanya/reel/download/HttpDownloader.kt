@@ -179,7 +179,17 @@ class HttpDownloader(private val app: ReelApp) {
 
     // ------------------------------------------------------------------ the workers
 
-    /** Starts what is queued (three at a time) and what waits for a disk that came back. Safe to call any time. */
+    /** Downloads at once: [MAX_PARALLEL] until the line's speed is known, then what it allows (LineSpeed.parallelDownloads). */
+    @Volatile private var maxParallel = MAX_PARALLEL
+
+    /** A lower limit lets running downloads finish; a higher one starts more queued ones now. */
+    fun setMaxParallel(n: Int) {
+        if (n == maxParallel) return
+        maxParallel = n.coerceAtLeast(1)
+        start()
+    }
+
+    /** Starts what is queued (as many as [maxParallel] allows) and what waits for a disk that came back. Safe to call any time. */
     fun start() {
         if (closing) return
         if (list.value.any { it.state == HttpState.QUEUED || it.state == HttpState.WAITING_DISK }) pump()
@@ -189,7 +199,7 @@ class HttpDownloader(private val app: ReelApp) {
         if (closing) return
         val begin = ArrayList<HttpDownload>()
         synchronized(lock) {
-            var free = MAX_PARALLEL - jobs.size
+            var free = maxParallel - jobs.size
             for (d in list.value.filter { it.state == HttpState.QUEUED && !jobs.containsKey(it.id) }.sortedBy { it.createdAt }) {
                 if (free <= 0) break
                 val job = Job(d.id)
