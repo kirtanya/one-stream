@@ -1247,7 +1247,8 @@ A missing volume is a normal state (§23.6). For downloads:
   The notice says so. (Reasonable: it is a rare case, and the folder is a plain folder.)
 
 ### 24.6 Moving what exists
-Existing internal downloads stay. A "Move to USB disk" action on a finished download (`moveStorage` copies across volumes) is **not built**:
+(A new download may still be staged on the TV and copied at the end: §24.11. That is a new download's own route, not a move of
+something that already exists.) Existing internal downloads stay. A "Move to USB disk" action on a finished download (`moveStorage` copies across volumes) is **not built**:
 nobody asked for the files already on the TV to move, and a copy of several GB on a 32-bit TV is something to do only when asked.
 
 ### 24.7 Screens
@@ -1279,6 +1280,26 @@ Download button, **returns at once** (never holds the broadcast) and logs `usbDo
 progress, save path, and on the disk the files with sizes. `unplug` / `replug` make the app *believe* the volume is gone / back (no system
 call, nothing is unmounted) so the waiting path of §24.5 can be exercised; a real unplug is checked by hand. `cleanup` deletes the sample download
 and its origin, then logs the folder's remaining entries.
+
+
+### 24.11 Download on the TV, copy to USB at the end **[Decided 2026-11-29, amends §24.1 "no copy afterwards"]**
+Why: on the R4 (32-bit) libtorrent uses its POSIX disk backend, which opens the file for every 16 KiB block it writes or seeds. On
+the USB disk every open goes through Android's FUSE layer (MediaProvider; the volume has no bind mount for `Android/data`, and
+vfat is mounted `dirsync`): about 24 FUSE requests a block, ~1200/s at only 0.8 MB/s, MediaProvider at 85 % of a core and the
+whole TV lagging. Internal `Android/data` is a bind mount, so the same writes cost almost nothing there.
+- **When** (pure `core/homedisk/UsbStaging.shouldStage`): at metadata (§24.3 step 4), for a download placed on USB whose files fit
+  FAT, with **nothing written yet**, when its wanted bytes fit on the TV: free − the 1 GiB floor − 512 MiB headroom (a stream must
+  still start) − what other staged downloads still have to fetch. Otherwise it is written straight to USB as before (big films).
+- **How**: `moveStorage` of the empty save to the internal Downloads folder; `TorrentMeta.stagedFor` keeps the USB folder. The
+  download runs on the TV under every usual rule; it lists as "This TV" until it moves.
+- **Copy** (`StagedCopy`, one low-priority `reel-stage` thread, one download at a time): once it is finished, no player reads it,
+  nothing is watched and the user isn't browsing (`UsbStaging.mayCopy`). Every file of the torrent the TV has, plus libtorrent's
+  `.<hash>.parts`, is copied in 1 MiB chunks to `<name>.part`, synced, size-checked and renamed. Then
+  `moveStorage(usb, RESET_SAVE_PATH_UNCHECKED)` points the torrent at the copy (no move, no recheck), the meta is saved, and the TV
+  copies are deleted. Playback, watching or browsing stops the copy between chunks (finished files are kept and skipped next
+  time); a failure (disk away, write error) retries after 60 s; a restart picks it up again from the meta. Deleting the download
+  stops the copy and removes what it wrote. The row shows "Moving to USB disk" while it copies.
+- Telemetry: `ReelStats ev=dl-stage key=… state=staged|copied|done|paused|fail|kept-usb [mb=… ms=… why=…]`.
 
 ## 25. Direct (debrid / HTTP) downloads: our own downloader **[Decided 2026-11-19]**
 

@@ -83,13 +83,23 @@ class WatchGovernor(private val peakWindowMs: Long = 60_000, private val liftAft
      * [sessionDownBps] = all torrents' payload download rate together, [fetching] = how many capped torrents are
      * downloading (the cap is split between them), [targets] = how many torrents the cap would apply to at all.
      */
-    fun tick(nowMs: Long, watching: Boolean, sessionDownBps: Long, choice: WatchCap, fetching: Int, targets: Int, starving: Boolean = false): GovernorDecision {
+    fun tick(
+        nowMs: Long, watching: Boolean, sessionDownBps: Long, choice: WatchCap, fetching: Int, targets: Int, starving: Boolean = false,
+        browsing: Boolean = false,
+    ): GovernorDecision {
         samples.addLast(nowMs to sessionDownBps.coerceAtLeast(0))
         while (samples.isNotEmpty() && nowMs - samples.first().first > peakWindowMs) samples.removeFirst()
         val peak = samples.maxOf { it.second }
         if (watching) lastWatchingAt = nowMs
         val recent = lastWatchingAt?.let { nowMs - it < liftAfterMs } == true
-        if (choice == WatchCap.OFF || !recent || targets == 0) return GovernorDecision(false, linkPeak = peak)
+        if (targets == 0) return GovernorDecision(false, linkPeak = peak)
+        if (choice == WatchCap.OFF || !recent) {
+            // Browsing cap (docs/DECISIONS.md 2026-11-29): on the R4 every 16 KiB block libtorrent writes or seeds costs
+            // ~24 FUSE requests and a slice of the one GPU-feeding core, so downloads slow down while the user moves
+            // around the screens. Independent of the watch-cap choice: it is about the UI, not the stream.
+            if (!browsing) return GovernorDecision(false, linkPeak = peak)
+            return GovernorDecision(true, BROWSE_TOTAL, maxOf(MIN_PER_TORRENT, BROWSE_TOTAL / maxOf(1, fetching)), BROWSE_UPLOAD, peak)
+        }
         // The stream is short of buffer: a trickle for the rest, every byte to the picture (StreamPriority).
         val total = if (starving && watching) StreamPriority.STARVING_TOTAL else choice.totalBytesPerSec ?: maxOf(MIN_AUTO_TOTAL, peak * 25 / 100)
         val per = maxOf(MIN_PER_TORRENT, total / maxOf(1, fetching))
@@ -101,8 +111,22 @@ class WatchGovernor(private val peakWindowMs: Long = 60_000, private val liftAft
         const val MIN_PER_TORRENT = 16 * KiB
         /** Enough to keep tit-for-tat alive (the same value as the metered cap in §8.1). */
         const val UPLOAD_CAP = 32 * KiB
+        /** All capped downloads together while browsing: about a third of the 0.8 MB/s that kept MediaProvider at 85 %. */
+        const val BROWSE_TOTAL = 256 * KiB
+        const val BROWSE_UPLOAD = 16 * KiB
 
         /** Rewrite a per-torrent limit only when it moves by more than 25 % (libtorrent calls are not free). */
         fun changedEnough(old: Long, new: Long): Boolean = old <= 0 || new <= 0 || kotlin.math.abs(new - old) * 4 > old
     }
+}
+
+/**
+ * Is the user moving around the TV's screens right now? A key press in the last [holdMs] while the app is in front. A
+ * TV left on Home (or with the screensaver up) is not browsing, so downloads get their speed back.
+ */
+object BrowseActivity {
+    const val HOLD_MS = 20_000L
+
+    fun browsing(nowMs: Long, lastKeyAtMs: Long?, inFront: Boolean, holdMs: Long = HOLD_MS): Boolean =
+        inFront && lastKeyAtMs != null && nowMs - lastKeyAtMs in 0 until holdMs
 }

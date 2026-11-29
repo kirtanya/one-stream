@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
@@ -171,6 +172,8 @@ private val PeekBottom = 52.dp
 private val CardBottom = PeekBottom + 12.dp
 /** How far the neighbours stick out, by distance 1, 2 (3 is gone). */
 private val Peek = 30.dp
+/** Extra width drawn under the front card's edge: covers its rounded corners and a bump. */
+private val PeekMargin = 32.dp
 private val CardShape = RoundedCornerShape(Tokens.Radius.xl)
 
 private const val SlideMs = 420
@@ -260,6 +263,16 @@ internal fun TvStackHome(shelves: List<StackShelf>, onOpen: (TitleSummary) -> Un
                                 CardPlace(sideShift(dd, peekPx) * fan, if (abs(dd) >= 3f) 0f else if (abs(dd) > 2f) (3f - abs(dd)) * fan else if (abs(dd) < 0.5f) 1f else fan, (abs(dd).coerceAtMost(1f)) * 0.45f)
                             },
                             bumpOffset = { if (live && d == 0) IntOffset(if (bumpX) (-bump.value * bumpPx).roundToInt() else 0, if (bumpX) 0 else (-bump.value * bumpPx * 0.7f).roundToInt()) else IntOffset.Zero },
+                            // Where the opaque front card's left edge sits from this card's, so only the strip that
+                            // peeks out is drawn (null: draw it all). The neighbours are full-size cards; drawing
+                            // each one whole under the front card cost the R4's one-core GPU ~4 extra 1080p layers.
+                            frontAt = {
+                                if (!live || d == 0 || abs(shelfAnim.value - shelf) > 0.001f || (!bumpX && bump.value > 0f)) null
+                                else {
+                                    val front = sideShift(pos - posAnim.value, peekPx) + if (bumpX) -bump.value * bumpPx else 0f
+                                    front - sideShift(i - posAnim.value, peekPx)
+                                }
+                            },
                         )
                     }
                 }
@@ -366,7 +379,9 @@ private fun StackCard(
     below: Boolean,
     place: () -> CardPlace,
     bumpOffset: () -> IntOffset,
+    frontAt: () -> Float? = { null },
 ) {
+    val margin = with(LocalDensity.current) { PeekMargin.toPx() }
     Box(
         Modifier
             .padding(start = CardStart, end = CardEnd, top = CardTop, bottom = CardBottom)
@@ -374,7 +389,18 @@ private fun StackCard(
             .offset { val b = bumpOffset(); IntOffset(place().shift.roundToInt() + b.x, b.y) }
             .graphicsLayer { alpha = place().alpha }
             .clip(CardShape)
-            .background(Tokens.Colors.surface2)
+            .drawWithContent {
+                val fx = frontAt()
+                when {
+                    place().alpha <= 0f -> Unit
+                    fx == null -> drawContent()
+                    // Covered except a strip on the far side; the margin keeps the front card's round corners filled.
+                    fx < 0f -> clipRect(left = (fx + size.width - margin).coerceAtLeast(0f)) { this@drawWithContent.drawContent() }
+                    fx > 0f -> clipRect(right = (fx + margin).coerceAtMost(size.width)) { this@drawWithContent.drawContent() }
+                    else -> Unit
+                }
+            }
+            // No card background: RemoteImage paints its own placeholder, a second full layer for nothing.
             .drawWithContent {
                 drawContent()
                 val dim = place().dim

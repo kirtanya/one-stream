@@ -5,6 +5,18 @@ Newest first. Each entry: date, decision, why, evidence. Add one whenever someth
 
 ---
 
+**2026-11-29 · TV lag: downloads slow down while browsing, USB downloads are staged on the TV, Home draws less**
+- Browsing cap: while the user moves around the TV's screens and nothing is watched, downloads share 256 KiB/s (16 KiB/s upload each), lifted 20 s after the last key (STREAMING_V2 §8.3 B, `BrowseActivity`, `WatchGovernor`).
+- A new USB download that fits on the TV downloads there and is copied to the disk in 1 MiB chunks when finished and the TV is quiet (HOME_DISK §24.11, `UsbStaging`, `StagedCopy`). This amends §24.1's "no copy afterwards": the user picked it ("do all") over keeping the direct USB writes.
+- Card-stack Home: neighbour cards draw only the strip that peeks out from under the front card, and the card has no background under the picture's own placeholder.
+- Why: perfetto on the R4 while browsing: MediaProvider ~85 % of a core serving ~1200 FUSE requests/s from libtorrent's per-block opens on the USB disk (0.8 MB/s), kswapd busy, RenderThread waiting on the one-core Mali-G31 for 70–100 ms a frame with ~5 full-size cards drawn on top of each other.
+- Evidence: `DownloadRulesTest` (browsing cap, BrowseActivity), `UsbStagingTest`; before / after `dumpsys gfxinfo` on the TV.
+
+**2026-11-29 · Engine controls off the main thread; one libtorrent status call per torrent per poll**
+- pause / hold / resume / start now / remove / clear cache go through a serial `reel-control` queue (`core/stream/ControlQueue`), never the caller's (main) thread. The 1 s poll makes one `status()` per torrent (flags, save path, name, bytes on disk) instead of four; the cache total reuses those bytes.
+- Why: on the TV libtorrent writes to disk on its network thread (posix disk I/O opens the file for every 16 KiB block, through Android's storage layer), so every sync call can wait seconds. "Resume all" made one per download on the main thread and the TV killed the app (ANR).
+- Evidence: R4 report 20261129-192318-exit-anr (main thread in `find_torrent` from `resumeDownload`, network thread in `fopen64`), three ANRs that day; perfetto ~900 file requests/s to MediaProvider at 64–72 % CPU. `ControlQueueTest`.
+
 **2026-11-29 · TV Downloads: downloads and the stream cache are one list, in two columns**
 - From the design prototype (~/one-stream-tv-design `flows/downloads`). On TV there is no Keep / Don't keep, no "Clear what isn't kept", no explainer and no filter tabs: what was streamed is an ordinary "Downloaded" row with a size. The engine and its cache rules are unchanged (the stream cache still clears itself when space is needed); the phone keeps its one list and Keep.
 - Left column: storage (free space, a 3 dp bar, one line "Downloads use X" + "Internet N Mbps" once measured, a USB line with a disk) with Pause / Resume all beside it, then what is still coming in. Right column: finished and streamed titles. Both columns scroll on their own; the right one lines up under the left one's "Downloading" label.

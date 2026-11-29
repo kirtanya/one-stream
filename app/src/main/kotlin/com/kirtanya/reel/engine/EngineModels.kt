@@ -93,6 +93,8 @@ data class TorrentMeta(
     val lastDone: Long = 0,
     /** Why it was stopped for good until the user acts (a file of 4 GiB or more on the USB disk, §24.3). */
     val blocked: String? = null,
+    /** Downloading on the TV, to be copied to this USB folder when finished (docs/HOME_DISK.md §24.11). */
+    val stagedFor: String? = null,
     val schema: Int = 1,
 ) {
     val intent: FileIntent get() = FileIntent(fullTorrent, wantedFiles, wantedHints, streamFileIndex)

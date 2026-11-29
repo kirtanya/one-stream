@@ -627,6 +627,8 @@ private fun TvRow(
         state == RowState.ERROR -> (t.error ?: "The download stopped with an error.") to Tokens.Colors.danger
         state == RowState.DOWNLOADING && t.stalledForSec >= 120 -> "No one is sharing this right now. It'll continue when someone does." to Tokens.Colors.warn
         state == RowState.DOWNLOADING || state == RowState.PAUSED || state == RowState.WAITING -> t.notice?.let { it to Tokens.Colors.textSecondary }
+        // A finished download staged on the TV is being copied to the USB disk (docs/HOME_DISK.md §24.11).
+        state == RowState.DONE -> t.notice?.takeIf { it == "Moving to USB disk" }?.let { it to Tokens.Colors.textSecondary }
         else -> null
     }
     val inFlow = state == RowState.DOWNLOADING || state == RowState.PAUSED || state == RowState.ERROR || state == RowState.WAITING

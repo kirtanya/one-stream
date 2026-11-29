@@ -153,6 +153,12 @@ class TorrentEngine(private val context: Context) {
     private val preGate = ConcurrentHashMap<String, java.util.concurrent.ConcurrentLinkedQueue<Int>>()
     private val tokens = AtomicLong()
     /** Plans deadlines, polls flushes and runs safety checks, off the reader threads. */
+    /** Pause / resume / start now / remove, in order, off the caller's thread ([ControlQueue] says why). */
+    private val controls = com.kirtanya.reel.core.stream.ControlQueue(
+        Executors.newSingleThreadExecutor { r -> Thread(r, "reel-control").apply { isDaemon = true } },
+    ) { name, t -> Log.w(TAG, "$name failed", t) }
+    /** Bytes on disk per torrent (all pieces), from the poll's status: the cache total needs no extra libtorrent calls. */
+    private val doneOnDisk = ConcurrentHashMap<String, Long>()
     private val engineExec = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "reel-engine").apply { isDaemon = true; priority = Thread.NORM_PRIORITY + 1 } }
     private val server by lazy { com.kirtanya.reel.server.LocalStreamServer(this) }
     private val streams = ConcurrentHashMap<String, ActiveStream>()
@@ -170,6 +176,18 @@ class TorrentEngine(private val context: Context) {
     private val rulesStore by lazy { DownloadRulesStore.get(context) }
     private val nightAlarm by lazy { NightAlarm(context) }
     private val governor = WatchGovernor()
+    /** The TV's browse screens (MainActivity): last key press and whether they are in front, for the browsing cap. */
+    @Volatile private var lastBrowseKeyAt: Long? = null
+    @Volatile private var browseInFront = false
+    /** The cap now applied is the browsing one, not the watch one (the row's notice says which). */
+    @Volatile private var browseCapping = false
+    // Staged USB downloads (docs/HOME_DISK.md §24.11): copied to the disk by one low-priority thread, one at a time.
+    private val stageExec = Executors.newSingleThreadExecutor { r -> Thread(r, "reel-stage").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+    private val stageCopying = ConcurrentHashMap.newKeySet<String>()
+    private val stageRetryAt = ConcurrentHashMap<String, Long>()
+    @Volatile private var stageQuiet = true
+    fun noteBrowseKey() { lastBrowseKeyAt = EngineStats.now() }
+    fun setBrowseInFront(front: Boolean) { browseInFront = front }
     /** Engine thread only: per capped torrent, the (download, upload) limits last written. */
     private val capped = HashMap<String, Pair<Long, Long>>()
     @Volatile private var cappedKeys: Set<String> = emptySet()
@@ -468,7 +486,17 @@ class TorrentEngine(private val context: Context) {
         }
         EngineStats.log("dl-meta", mapOf("key" to key.take(12), "place" to "usb", "step" to tag, "maxFileMb" to (maxFile / (1024L * 1024L)), "renamed" to renamed))
         when (step) {
-            MetaStep.Keep -> Unit
+            MetaStep.Keep -> {
+                // Nothing written yet and it fits on the TV: download there and copy to USB at the end (§24.11).
+                val others = metas.values.filter { it.stagedFor != null && it.infoHash != key }
+                    .sumOf { m -> _torrents.value.firstOrNull { it.infoHash == m.infoHash }?.let { (it.wantedBytes - it.doneBytes).coerceAtLeast(0) } ?: 0L }
+                if (com.kirtanya.reel.core.homedisk.UsbStaging.shouldStage(downloaded, wanted, tvFree, others)) {
+                    val tv = downloadsDir()
+                    h.moveStorage(tv.absolutePath, org.libtorrent4j.MoveFlags.FAIL_IF_EXIST)
+                    saveMeta(meta.copy(savePath = tv.absolutePath, stagedFor = dir))
+                    EngineStats.log("dl-stage", mapOf("key" to key.take(12), "state" to "staged", "mb" to wanted / (1024L * 1024L), "tvFreeMb" to tvFree / (1024L * 1024L)))
+                }
+            }
             MetaStep.MoveToTv -> {
                 val tv = downloadsDir()
                 h.moveStorage(tv.absolutePath, org.libtorrent4j.MoveFlags.FAIL_IF_EXIST)
@@ -516,7 +544,9 @@ class TorrentEngine(private val context: Context) {
 
     // ---------------------------------------------------------------- controls
 
-    fun pause(hash: String) {
+    fun pause(hash: String) = controls.post("pause") { pauseNow(hash); refreshSnapshots() }
+
+    private fun pauseNow(hash: String) {
         val h = find(hash) ?: return
         h.unsetFlags(TorrentFlags.AUTO_MANAGED)
         h.pause()
@@ -528,14 +558,18 @@ class TorrentEngine(private val context: Context) {
      * through [pause], which saved `userPaused`, so a hold on one network stayed a pause forever (downloads "paused by
      * themselves" after reopening the app).
      */
-    fun holdForNetwork(hash: String) {
+    fun holdForNetwork(hash: String) = controls.post("holdForNetwork") { holdForNetworkNow(hash) }
+
+    private fun holdForNetworkNow(hash: String) {
         val h = find(hash) ?: return
         h.unsetFlags(TorrentFlags.AUTO_MANAGED)
         h.pause()
         metas[hash]?.let { saveMeta(it.copy(pausedForNetwork = true)) }
     }
 
-    fun resume(hash: String) {
+    fun resume(hash: String) = controls.post("resume") { resumeNow(hash); refreshSnapshots() }
+
+    private fun resumeNow(hash: String) {
         // A download stopped for good (4 GiB or more on the USB disk) says so again instead of failing on the disk.
         metas[hash]?.blocked?.let { errors[hash] = it; refreshSnapshotsSoon(); return }
         val h = find(hash) ?: return
@@ -567,7 +601,9 @@ class TorrentEngine(private val context: Context) {
      * "Start now" on a download waiting for night (§8.3 A): the window never holds it again. Still obeys the home
      * disk's P2P rule: on a network where downloads wait, the P2P gate starts it once the network allows.
      */
-    fun startNow(hash: String) {
+    fun startNow(hash: String) = controls.post("startNow") { startNowNow(hash); refreshSnapshots() }
+
+    private fun startNowNow(hash: String) {
         val h = find(hash) ?: return
         val meta = metas[hash] ?: return
         saveMeta(meta.copy(startNow = true, pausedForNight = false, userPaused = false))
@@ -577,10 +613,12 @@ class TorrentEngine(private val context: Context) {
             return
         }
         runCatching { h.queuePositionTop() }
-        resume(hash)
+        resumeNow(hash)
     }
 
-    fun remove(hash: String, deleteFiles: Boolean) {
+    fun remove(hash: String, deleteFiles: Boolean) = controls.post("remove") { removeNow(hash, deleteFiles) }
+
+    private fun removeNow(hash: String, deleteFiles: Boolean) {
         val h = find(hash)
         streams.remove(hash)?.let { release(it, StreamGoneException("This stream was removed")) }
         gates.remove(hash)?.close(StreamGoneException("This stream was removed"))
@@ -588,6 +626,7 @@ class TorrentEngine(private val context: Context) {
         metadataWaiters.remove(hash)?.completeExceptionally(EngineException("This stream was removed"))
         errors.remove(hash)
         metas.remove(hash)
+        doneOnDisk.remove(hash)
         // A download waiting for its USB disk: only the entry goes, the files are on the disk that is away (§24.5).
         waiting.remove(hash)
         // libtorrent deletes the files itself (DELETE_FILES); the stream folder is swept when empty.
@@ -875,7 +914,7 @@ class TorrentEngine(private val context: Context) {
         val done = runCatching { h.status().totalDone() }.getOrDefault(0L)
         if (created && done == 0L) {
             Log.i(TAG, "start abandoned; removing ${hash.take(8)}")
-            remove(hash, deleteFiles = true)
+            removeNow(hash, deleteFiles = true)
         } else {
             Log.i(TAG, "start abandoned; pausing ${hash.take(8)}")
             h.clearPieceDeadlines()
@@ -1399,6 +1438,9 @@ class TorrentEngine(private val context: Context) {
      * The titles stopped most recently are kept unless the disk is critically full; [budgetBytes]
      * of 0 means "clear everything not in use" (the user's Clear button).
      */
+    /** The Downloads page's "Clear" button: trimming removes torrents, so it runs on the control queue, not the main thread. */
+    fun clearCache() = controls.post("clearCache") { trimCache(0); refreshSnapshots() }
+
     fun trimCache(budgetBytes: Long) {
         val explicit = budgetBytes == 0L
         val freeBytes = runCatching { StatFs(streamDir.path).availableBytes }.getOrDefault(Long.MAX_VALUE)
@@ -1412,7 +1454,7 @@ class TorrentEngine(private val context: Context) {
         evict.forEach { key ->
             synchronized(streamLock) {
                 // A player may have started this torrent again since the list was made.
-                if (!streams.containsKey(key) && !starting.containsKey(key)) remove(key, deleteFiles = true)
+                if (!streams.containsKey(key) && !starting.containsKey(key)) removeNow(key, deleteFiles = true)
             }
         }
         if (evict.isNotEmpty()) Log.i(TAG, "cache trimmed ${evict.size} (budget ${budget shr 20} MiB, free ${freeBytes shr 20} MiB)")
@@ -1426,7 +1468,7 @@ class TorrentEngine(private val context: Context) {
     fun cacheBytes(): Long = metas.values.filter { it.mode == TorrentMode.STREAM }.sumOf { streamBytes(it.infoHash) }
 
     /** Everything on disk counts against the cache, including pieces of files no longer wanted. */
-    private fun streamBytes(hash: String): Long = find(hash)?.status()?.totalDone() ?: 0L
+    private fun streamBytes(hash: String): Long = doneOnDisk[hash] ?: find(hash)?.status()?.totalDone() ?: 0L
 
     // ---------------------------------------------------------------- download rules (§8.3)
 
@@ -1618,7 +1660,11 @@ class TorrentEngine(private val context: Context) {
         val list = _torrents.value
         val targets = list.filter { it.mode == TorrentMode.DOWNLOAD && it.phase in CAPPABLE && !claimed(it.infoHash) }
         val fetching = targets.count { it.phase == TorrentPhase.DOWNLOADING || it.phase == TorrentPhase.METADATA }
-        val d = governor.tick(now, watching, list.sumOf { it.downBps.toLong() }, choice, fetching, targets.size, starving)
+        val browsing = EngineFlags.govern && com.kirtanya.reel.core.stream.BrowseActivity.browsing(now, lastBrowseKeyAt, browseInFront)
+        val d = governor.tick(now, watching, list.sumOf { it.downBps.toLong() }, choice, fetching, targets.size, starving, browsing)
+        browseCapping = browsing && !watching
+        stageQuiet = !watching && !browsing
+        stageStep(list)
         val want = if (d.capping) targets.associate { it.infoHash to (d.perTorrentDown to d.perTorrentUp) } else emptyMap()
         // Lift first: the cap ended, or the torrent is now played / paused / gone.
         for (key in capped.keys - want.keys) find(key)?.let { h -> runCatching { h.setDownloadLimit(0); h.setUploadLimit(0) } }
@@ -1638,11 +1684,86 @@ class TorrentEngine(private val context: Context) {
             else -> null
         }
         if (mode != null) {
-            EngineStats.log("gov", mapOf("mode" to mode, "starving" to starving, "choice" to choice.name.lowercase(), "cap" to d.totalDown, "per" to d.perTorrentDown,
+            EngineStats.log("gov", mapOf("mode" to mode, "starving" to starving, "browsing" to (browsing && !watching), "choice" to choice.name.lowercase(), "cap" to d.totalDown, "per" to d.perTorrentDown,
                 "up" to d.perTorrentUp, "n" to targets.size, "link" to d.linkPeak))
             loggedPer = d.perTorrentDown
         }
         capping = d.capping
+    }
+
+    private fun samePath(a: String?, b: String?): Boolean =
+        a != null && b != null && runCatching { File(a).canonicalPath == File(b).canonicalPath }.getOrDefault(a == b)
+
+    /**
+     * Staged USB downloads (docs/HOME_DISK.md §24.11), from the governor tick: a finished one is copied to its USB folder
+     * when the TV is quiet; one copy at a time, on its own low-priority thread.
+     */
+    private fun stageStep(list: List<TorrentSnapshot>) {
+        if (stageCopying.isNotEmpty()) return
+        val now = System.currentTimeMillis()
+        val next = metas.values.firstOrNull { m ->
+            val snap = list.firstOrNull { it.infoHash == m.infoHash } ?: return@firstOrNull false
+            m.stagedFor != null && (stageRetryAt[m.infoHash] ?: 0L) <= now &&
+                com.kirtanya.reel.core.homedisk.UsbStaging.mayCopy(
+                    finished = snap.phase == TorrentPhase.FINISHED || snap.phase == TorrentPhase.SEEDING,
+                    claimed = claimed(m.infoHash), watching = !stageQuiet, browsing = false,
+                )
+        } ?: return
+        val key = next.infoHash
+        stageCopying += key
+        try {
+            stageExec.execute {
+                try { copyStaged(key) } catch (t: Throwable) {
+                    Log.w(TAG, "staged copy failed", t)
+                    stageRetryAt[key] = System.currentTimeMillis() + STAGE_RETRY_MS
+                } finally {
+                    stageCopying -= key
+                    refreshSnapshotsSoon()
+                }
+            }
+        } catch (t: Throwable) { stageCopying -= key }
+        refreshSnapshotsSoon()
+    }
+
+    private fun copyStaged(key: String) {
+        val meta = metas[key] ?: return
+        val usb = meta.stagedFor ?: return
+        val tv = meta.savePath?.let(::File) ?: return
+        val h = find(key) ?: return
+        val fs = h.torrentFile()?.files() ?: return
+        // Every file the torrent has on the TV, wanted or not (a piece across two files puts bytes in both), plus
+        // libtorrent's part file for unwanted pieces.
+        val rel = (0 until fs.numFiles()).filterNot { fs.padFileAt(it) }.map { fs.filePath(it) } + ".$key.parts"
+        val started = System.currentTimeMillis()
+        val result = com.kirtanya.reel.core.homedisk.StagedCopy.copy(tv, File(usb), rel) { !stageQuiet || claimed(key) || metas[key] == null }
+        val ms = System.currentTimeMillis() - started
+        when (result) {
+            is com.kirtanya.reel.core.homedisk.CopyResult.Done -> {
+                if (metas[key] == null) { result.written.forEach { it.delete() }; return }
+                EngineStats.log("dl-stage", mapOf("key" to key.take(12), "state" to "copied", "mb" to result.bytes / (1024L * 1024L), "ms" to ms))
+                // The files are on USB: point the torrent there without moving or rechecking anything.
+                h.moveStorage(usb, org.libtorrent4j.MoveFlags.RESET_SAVE_PATH_UNCHECKED)
+                val deadline = System.currentTimeMillis() + 30_000
+                while (!samePath(runCatching { h.savePath() }.getOrNull(), usb) && System.currentTimeMillis() < deadline) Thread.sleep(250)
+                if (!samePath(runCatching { h.savePath() }.getOrNull(), usb)) {
+                    stageRetryAt[key] = System.currentTimeMillis() + STAGE_RETRY_MS
+                    return
+                }
+                metas[key]?.let { saveMeta(it.copy(savePath = usb, stagedFor = null)) }
+                runCatching { h.saveResumeData(TorrentHandle.SAVE_INFO_DICT) }
+                com.kirtanya.reel.core.homedisk.StagedCopy.deleteSources(tv, rel)
+                EngineStats.log("dl-stage", mapOf("key" to key.take(12), "state" to "done"))
+            }
+            is com.kirtanya.reel.core.homedisk.CopyResult.Stopped -> {
+                if (metas[key] == null) result.written.forEach { it.delete() }
+                EngineStats.log("dl-stage", mapOf("key" to key.take(12), "state" to "paused", "ms" to ms))
+            }
+            is com.kirtanya.reel.core.homedisk.CopyResult.Failed -> {
+                if (metas[key] == null) { result.written.forEach { it.delete() }; return }
+                stageRetryAt[key] = System.currentTimeMillis() + STAGE_RETRY_MS
+                EngineStats.log("dl-stage", mapOf("key" to key.take(12), "state" to "fail", "why" to result.reason))
+            }
+        }
     }
 
     private fun refreshSnapshotsSoon() {
@@ -1723,15 +1844,29 @@ class TorrentEngine(private val context: Context) {
             }
             AlertType.STORAGE_MOVED -> {
                 val h = (alert as TorrentAlert<*>).handle()
-                metas[h.key()]?.let { saveMeta(it.copy(savePath = h.savePath())) }
+                val path = h.savePath()
+                // The staged copy is now the torrent's save path: no longer staged (§24.11).
+                metas[h.key()]?.let { m -> saveMeta(m.copy(savePath = path, stagedFor = m.stagedFor.takeUnless { samePath(it, path) })) }
                 h.saveResumeData(TorrentHandle.SAVE_INFO_DICT)
             }
             AlertType.STORAGE_MOVED_FAILED -> {
-                // A file of that name is already in Downloads: keep downloading where the pieces are.
                 val h = (alert as TorrentAlert<*>).handle()
                 val key = h.key()
-                errors[key] = "Couldn't move to Downloads (a file with that name is already there)"
-                metas[key]?.let { saveMeta(it.copy(savePath = h.savePath())) }
+                val path = h.savePath()
+                val m = metas[key]
+                if (m?.stagedFor != null && UsbPaths.volumeIdOf(path) != null) {
+                    // Staging could not take the TV folder (a file of that name is there): just download to USB as before.
+                    saveMeta(m.copy(savePath = path, stagedFor = null))
+                    EngineStats.log("dl-stage", mapOf("key" to key.take(12), "state" to "kept-usb"))
+                } else if (m?.stagedFor != null) {
+                    // The final switch to the USB copy failed: stay on the TV and try again later.
+                    stageRetryAt[key] = System.currentTimeMillis() + STAGE_RETRY_MS
+                    EngineStats.log("dl-stage", mapOf("key" to key.take(12), "state" to "fail", "why" to "switch"))
+                } else {
+                    // A file of that name is already in Downloads: keep downloading where the pieces are.
+                    errors[key] = "Couldn't move to Downloads (a file with that name is already there)"
+                    m?.let { saveMeta(it.copy(savePath = path)) }
+                }
             }
             AlertType.TORRENT_ERROR -> {
                 val a = alert as TorrentErrorAlert
@@ -1842,8 +1977,12 @@ class TorrentEngine(private val context: Context) {
         _torrents.value = (liveHandles().filter { !waiting.contains(it.key()) }.mapNotNull { h ->
             val hash = h.key()
             val meta = metas[hash] ?: return@mapNotNull null
+            // One status call per torrent per second: flags, save path and name come from it. Every extra call
+            // (getFlags, savePath, getName) waits on libtorrent's network thread, which on the TV also does the disk writes.
             val st = h.status()
-            val phase = phaseOf(h, st)
+            doneOnDisk[hash] = st.totalDone()
+            val savePath = st.swig().getSave_path()
+            val phase = phaseOf(st)
             val stalled = if (phase == TorrentPhase.DOWNLOADING && st.downloadPayloadRate() == 0) {
                 stalls.merge(hash, 1, Int::plus) ?: 1
             } else {
@@ -1852,7 +1991,7 @@ class TorrentEngine(private val context: Context) {
             }
             TorrentSnapshot(
                 infoHash = hash,
-                name = st.name().ifBlank { h.getName() }.ifBlank { hash.take(8) },
+                name = st.name().ifBlank { meta.lastName.orEmpty() }.ifBlank { hash.take(8) },
                 mode = meta.mode,
                 phase = phase,
                 progress = st.progress(),
@@ -1863,7 +2002,7 @@ class TorrentEngine(private val context: Context) {
                 peers = st.numPeers(),
                 seeds = st.numSeeds(),
                 hasMetadata = st.hasMetadata(),
-                savePath = h.savePath(),
+                savePath = savePath,
                 error = errors[hash] ?: meta.blocked,
                 stalledForSec = stalled,
                 fileIndex = meta.streamFileIndex ?: meta.wantedFiles.singleOrNull(),
@@ -1872,18 +2011,20 @@ class TorrentEngine(private val context: Context) {
                 waitingForNight = meta.pausedForNight && !meta.userPaused,
                 notice = when {
                     meta.pausedForNight && !meta.userPaused -> NightRule.waitingLabel(rulesStore.rules.value.night)
+                    hash in stageCopying -> "Moving to USB disk"
+                    hash in cappedKeys && browseCapping -> "Slowed while you browse"
                     hash in cappedKeys -> "Slowed while you watch"
                     else -> null
                 },
-                onUsb = UsbPaths.volumeIdOf(h.savePath()) != null,
+                onUsb = UsbPaths.volumeIdOf(savePath) != null,
             )
         } + away).sortedByDescending { metas[it.infoHash]?.addedAt ?: 0 }
     }
 
-    private fun phaseOf(h: TorrentHandle, st: TorrentStatus): TorrentPhase {
+    private fun phaseOf(st: TorrentStatus): TorrentPhase {
         val raw = when {
             st.errorCode().isError -> TorrentPhase.ERROR
-            h.getFlags().and_(TorrentFlags.PAUSED).non_zero() -> TorrentPhase.PAUSED
+            st.flags().and_(TorrentFlags.PAUSED).non_zero() -> TorrentPhase.PAUSED
             else -> when (st.state()) {
                 TorrentStatus.State.DOWNLOADING_METADATA -> TorrentPhase.METADATA
                 TorrentStatus.State.CHECKING_FILES, TorrentStatus.State.CHECKING_RESUME_DATA -> TorrentPhase.CHECKING
@@ -2071,6 +2212,8 @@ class TorrentEngine(private val context: Context) {
         private const val GHOST_MS = 1_500L
         /** Only a marker now: the real budget comes from [CachePolicy] for this device. */
         const val DEFAULT_CACHE_BUDGET = -1L
+        /** A staged copy that failed (disk away, write error) is tried again after this. */
+        const val STAGE_RETRY_MS = 60_000L
         /** Phases the watch cap applies to: everything that can move bytes. */
         private val CAPPABLE = setOf(TorrentPhase.DOWNLOADING, TorrentPhase.METADATA, TorrentPhase.FINISHED, TorrentPhase.SEEDING)
 

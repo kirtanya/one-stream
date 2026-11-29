@@ -13,6 +13,7 @@ import com.kirtanya.reel.core.stream.RestoreMeta
 import com.kirtanya.reel.core.stream.RestorePolicy
 import com.kirtanya.reel.core.stream.WatchCap
 import com.kirtanya.reel.core.stream.WatchGovernor
+import com.kirtanya.reel.core.stream.BrowseActivity
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlin.test.Test
@@ -117,6 +118,32 @@ class DownloadRulesTest {
         assertTrue(d.perTorrentUp >= 1 * KiB)
         // Nothing fetching (only seeds): the whole cap, still not 0 (0 = unlimited in libtorrent).
         assertEquals(500 * KiB, g.tick(1, true, 0, WatchCap.K500, fetching = 0, targets = 1).perTorrentDown)
+    }
+
+    @Test fun browsingCapsDownloadsAndSeedsWhenNothingIsWatched() {
+        val g = WatchGovernor()
+        val d = g.tick(0, watching = false, sessionDownBps = MiB, choice = WatchCap.AUTO, fetching = 2, targets = 3, browsing = true)
+        assertTrue(d.capping)
+        assertEquals(WatchGovernor.BROWSE_TOTAL, d.totalDown)
+        assertEquals(WatchGovernor.BROWSE_TOTAL / 2, d.perTorrentDown)
+        assertEquals(WatchGovernor.BROWSE_UPLOAD, d.perTorrentUp)
+        // The watch-cap choice does not turn it off: it is about the screens, not the stream.
+        assertTrue(g.tick(2_000, false, MiB, WatchCap.OFF, 1, 1, browsing = true).capping)
+        assertFalse(g.tick(4_000, false, MiB, WatchCap.AUTO, 1, 1, browsing = false).capping, "lifts as soon as browsing ends")
+        assertFalse(g.tick(6_000, false, MiB, WatchCap.AUTO, 0, 0, browsing = true).capping, "nothing to cap")
+    }
+
+    @Test fun watchingWinsOverBrowsing() {
+        val g = WatchGovernor()
+        val d = g.tick(0, watching = true, sessionDownBps = MiB, choice = WatchCap.M1, fetching = 1, targets = 1, browsing = true)
+        assertEquals(1 * MiB, d.totalDown)
+    }
+
+    @Test fun browsingMeansARecentKeyWithTheAppInFront() {
+        assertTrue(BrowseActivity.browsing(10_000, lastKeyAtMs = 0, inFront = true))
+        assertFalse(BrowseActivity.browsing(20_000, lastKeyAtMs = 0, inFront = true), "idle on a screen for 20 s")
+        assertFalse(BrowseActivity.browsing(1_000, lastKeyAtMs = 0, inFront = false), "app in the background")
+        assertFalse(BrowseActivity.browsing(1_000, lastKeyAtMs = null, inFront = true), "no key since start")
     }
 
     @Test fun capLiftsAFewSecondsAfterWatchingStops() {

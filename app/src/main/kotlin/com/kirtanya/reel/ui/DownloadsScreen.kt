@@ -175,7 +175,7 @@ private fun PhoneDownloads(onAdd: () -> Unit, onOpenDest: (com.kirtanya.reel.ui.
                     GlassIconButton(Icons.Rounded.Add, "Add a link", onAdd)
                 }
             }
-            item(key = "storage", contentType = "storage") { StorageCard(torrents, cacheBytes, freeBytes) { engine.trimCache(0) } }
+            item(key = "storage", contentType = "storage") { StorageCard(torrents, cacheBytes, freeBytes) { engine.clearCache() } }
             if (needsFileAccess) {
                 item(key = "access") {
                     ReelCard {

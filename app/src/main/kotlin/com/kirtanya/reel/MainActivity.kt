@@ -44,6 +44,20 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // Compose re-reads the service list when accessibility state changes (e.g. while we were in the player).
         if (ReelApp.get(this).isTv) window.decorView.post { com.kirtanya.reel.ui.common.ComposeA11y.stopSemanticsWork(window.decorView) }
+        if (ReelApp.get(this).isTv) ReelApp.get(this).engineIfCreated?.setBrowseInFront(true)
+    }
+
+    override fun onPause() {
+        ReelApp.get(this).engineIfCreated?.setBrowseInFront(false)
+        super.onPause()
+    }
+
+    // Browsing cap (TorrentEngine.govern): downloads slow down while the user moves around the TV's screens.
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.action == android.view.KeyEvent.ACTION_DOWN && ReelApp.get(this).isTv) {
+            ReelApp.get(this).engineIfCreated?.let { it.setBrowseInFront(true); it.noteBrowseKey() }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

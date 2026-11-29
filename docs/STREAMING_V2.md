@@ -1376,6 +1376,12 @@ GUARD / SHARE pauses on both devices (the user picks the cap); `EngineFlags.gove
 - Lift: not watching for ≥ 5 s (pause, stop, background) → `setDownloadLimit(0)` + `setUploadLimit(0)` on each capped
   torrent; a capped torrent that becomes claimed is lifted at once. `OFF` = no caps. Restore already resets limits (9.2).
 - Snapshot notice "Slowed while you watch". ReelStats `ev=gov mode=cap|adjust|lift choice=… cap=… per=… up=… n=… link=…`.
+- **Browsing cap (TV, 2026-11-29).** While nothing is watched and the user moves around the TV's screens (`BrowseActivity`: a key
+  press in the last 20 s with MainActivity in front; the player is its own activity), the same targets get 256 KiB/s together
+  (per torrent = max(16 KiB/s, 256 KiB/s / n fetching)) and 16 KiB/s upload each, whatever the watch-cap choice (only
+  `EngineFlags.govern = 0` turns it off). Watching wins when both hold. It lifts on the next tick once browsing ends. Notice
+  "Slowed while you browse"; `ev=gov … browsing=true`. Why: on the R4 every block libtorrent writes or seeds costs the UI thread's
+  CPU and, on the USB disk, ~24 FUSE requests (HOME_DISK.md §24.11).
 
 **C. Stream-cache limit.** `CachePolicy.budget(formFactor, free, cache, limit)`: `limit` (from the data session's
 `AutoDownloadSettings.cacheLimitGb`, null = automatic) replaces the automatic size but still leaves the reserve
@@ -1470,6 +1476,7 @@ running: measured cold start 1.1 s (process ~0.7 s + engine ~0.4 s), warm 0. The
 |---|---|---|---|---|
 | main | no | no | UI | JNI, file IO, engine locks; every engine call is a post or `suspend` (except `trimCache` off main: bounded 2 s wait, 3.1) |
 | `reel-engine` (`Executors.newSingleThreadScheduledExecutor`, daemon, priority NORM+1, `asCoroutineDispatcher()`) | **all** mutations (async) plus bounded sync calls: `status(QUERY_PIECES)` at gate creation/recheck/move/ALERTS_DROPPED/TORRENT_CHECKED, `status(true)` in the metadata wait, `torrentFile()`, `filePriorities()` fallback, `getDownloadQueue()` flush polls (MMAP, blocked piece only), `havePiece()` safety net (blocked ≥ 2 s), `max_connections()` once per prepare, `session_state()`, sync `addTorrent` at restore | at most ~50 ms per task; uses `schedule`, never `sleep` | Registry, LeaseTable, controllers, EntryPlanners and AppliedState, governor, cache decisions | file IO, deletes |
+| `reel-control` (single-thread executor, daemon; `core/stream/ControlQueue`) | the user's and the P2P rule's controls: pause, hold for network, resume, start now, remove, clear cache; each ends with a snapshot refresh | unbounded (a sync libtorrent call can wait seconds behind posix disk I/O on the TV); never the main thread | metas of the torrent it acts on | streaming decisions |
 | libtorrent4j alert thread | getters only: `h.isValid`, `h.swig().info_hashes()`, alert accessors | no | — | sync JNI round trips, file IO, locks other than a gate signal |
 | `reel-io` (single thread) | no | yes (file IO) | AtomicFile writes, deletes, StatFs, probe reads, keep copies | engine state (it posts results back) |
 | ExoPlayer loader / NanoHTTPD threads / bench | no | yes (`PieceGate.await`, interruptible) | their `StreamReaderCore` and its RandomAccessFile | JNI |
