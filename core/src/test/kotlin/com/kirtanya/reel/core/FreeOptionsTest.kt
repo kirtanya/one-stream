@@ -43,20 +43,26 @@ class FreeOptionsTest {
         assertTrue(FreeOptions.of(WatchProviders(link = null, stream = listOf(p(8, "Netflix")))).isEmpty())
     }
 
-    @Test fun tvRowTagsHindiAndDoesNotSayItTwice() {
+    @Test fun tvRowShowsLanguagesAsTheirOwnCaptionAndNotInTheDetail() {
         fun src(file: String) = Source(
             SourceKind.TORRENT, "Film.2024.1080p", "Torrentio", Quality(1080), infoHash = "%040x".format(file.hashCode()), seeders = 142, filename = file,
         )
         val both = TitleSources.row(src("Film.[Hindi + English].mkv"), fits = true, resume = null)
         assertTrue(both.hindi)
-        assertEquals("Torrentio · 142 seeders · English", both.detail)
+        assertEquals("Hindi, English", both.langs)
+        assertEquals("Torrentio · 142 seeders", both.detail)
         val only = TitleSources.row(src("Film.Hindi.mkv"), fits = true, resume = null)
         assertTrue(only.hindi)
+        assertEquals("Hindi", only.langs)
         assertEquals("Torrentio · 142 seeders", only.detail)
         val multi = TitleSources.row(src("Film.MULTi.mkv"), fits = true, resume = null)
         assertFalse(multi.hindi, "Multi audio is not a claim about Hindi")
-        assertEquals("Torrentio · 142 seeders · Multi", multi.detail)
+        assertEquals("Multi", multi.langs)
+        assertEquals("Torrentio · 142 seeders", multi.detail)
         val plain = TitleSources.row(src("Film.ENG.mkv"), fits = true, resume = null)
         assertFalse(plain.hindi)
+        assertEquals("English", plain.langs)
+        val unnamed = TitleSources.row(src("Film.mkv"), fits = true, resume = null)
+        assertEquals(null, unnamed.langs)
     }
 }

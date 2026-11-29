@@ -380,6 +380,32 @@ object Fake {
         directDownloads[2].infoHash to com.kirtanya.reel.core.library.DownloadOrigin("tv", SHOW_ID, 1, 3, "The Night Manager · S1 E3"),
     )
 
+    /**
+     * TV Downloads (one list, two columns): shows split between them. The Night Manager has three episodes still coming in (left,
+     * one season each way) and two finished (right); Panchayat has just one in progress (a plain row, not a group); a film, a
+     * paused one, two streamed titles, a finished direct download on the USB disk and two finished torrents fill the rest.
+     */
+    private val nightManager = { season: Int, episode: Int, phase: TorrentPhase, progress: Float ->
+        torrent("The.Night.Manager.S%02dE%02d.1080p.WEB.h264".format(season, episode), TorrentMode.DOWNLOAD, phase, progress)
+    }
+    val tvTorrents: List<TorrentSnapshot> = listOf(
+        torrents[0],
+        nightManager(2, 1, TorrentPhase.DOWNLOADING, 0.31f),
+        nightManager(2, 2, TorrentPhase.PAUSED, 0.10f),
+        torrents[5],
+        torrents[6],
+        torrents[2],
+        nightManager(1, 1, TorrentPhase.FINISHED, 1f),
+        nightManager(1, 2, TorrentPhase.SEEDING, 1f),
+        torrents[3], torrents[7], torrents[8], directDownloads[1],
+    )
+    val tvOrigins: Map<String, com.kirtanya.reel.core.library.DownloadOrigin> = origins + listOf(
+        tvTorrents[1] to (2 to 1), tvTorrents[2] to (2 to 2), tvTorrents[6] to (1 to 1), tvTorrents[7] to (1 to 2),
+    ).associate { (t, se) ->
+        t.infoHash to com.kirtanya.reel.core.library.DownloadOrigin("tv", SHOW_ID, se.first, se.second, "The Night Manager · S${se.first} E${se.second}")
+    } + (torrents[6].infoHash to com.kirtanya.reel.core.library.DownloadOrigin("tv", 3003, 3, 1, "Panchayat · S3 E1")) +
+        (directDownloads[1].infoHash to com.kirtanya.reel.core.library.DownloadOrigin("movie", 1002, label = "Oppenheimer"))
+
     /** TV Downloads pictures: the episode still for an episode, the backdrop for a film (drawn by FakeArt). */
     val downloadArt: (com.kirtanya.reel.core.library.DownloadOrigin) -> String? = { o ->
         if (o.episode != null) "https://image.tmdb.org/t/p/w300/still_${o.tmdbId}_${o.episode}.jpg" else "https://image.tmdb.org/t/p/w300/backdrop_${o.tmdbId}.jpg"

@@ -284,8 +284,8 @@ private fun SourcesBody(d: TitleDetails, season: Int?, episode: Int?, isTv: Bool
                     if (replacing == null) {
                         // Play or download: one page, the action on every card follows this switch.
                         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
-                            ReelButton("Play", { downloading = false }, kind = if (!downloading) ButtonKind.Primary else ButtonKind.Ghost, icon = Icons.Rounded.PlayArrow)
-                            ReelButton("Download", { downloading = true }, kind = if (downloading) ButtonKind.Primary else ButtonKind.Ghost, icon = Icons.Rounded.Download)
+                            ReelButton("Play", { downloading = false }, kind = if (!downloading) ButtonKind.Selected else ButtonKind.Ghost, icon = Icons.Rounded.PlayArrow)
+                            ReelButton("Download", { downloading = true }, kind = if (downloading) ButtonKind.Selected else ButtonKind.Ghost, icon = Icons.Rounded.Download)
                         }
                         // "At home · change": the remembered choice, and the way back to the sheet.
                         if (downloading) where.rememberedLine()?.let { ReelButton(it, where::change, kind = ButtonKind.Ghost, icon = Icons.Rounded.Download) }
@@ -509,7 +509,7 @@ private fun NothingFound(search: SourceSearch, rescan: () -> Unit, modifier: Mod
 internal fun Chips(facets: com.kirtanya.reel.core.sources.SourceFacets, filters: SourceFilters, onChange: (SourceFilters) -> Unit, side: androidx.compose.ui.unit.Dp) {
     @Composable
     fun <T> chip(c: FilterChip<T>, on: Boolean, toggle: () -> Unit) =
-        ReelButton("${c.label} · ${c.count}", toggle, kind = if (on) ButtonKind.Primary else ButtonKind.Ghost)
+        ReelButton("${c.label} · ${c.count}", toggle, kind = if (on) ButtonKind.Selected else ButtonKind.Ghost)
 
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
         LazyRow(contentPadding = PaddingValues(horizontal = side), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {

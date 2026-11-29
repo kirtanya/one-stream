@@ -122,12 +122,12 @@ fun TvChartPage(dest: Dest.Chart, onOpen: (TitleSummary) -> Unit) {
                 }
                 load is Load.Failed -> {
                     RequestFocusOnce(retryFocus)
-                    EmptyState(Icons.Rounded.Refresh, "Couldn't load ${chart.label}", load.message) {
+                    EmptyState(Icons.Rounded.Refresh, "Couldn't load ${chart.label}", load.message, Modifier.align(Alignment.Center).fillMaxWidth(STATE_WIDTH)) {
                         ReelButton("Try again", { retry() }, Modifier.focusRequester(retryFocus), kind = ButtonKind.Secondary, icon = Icons.Rounded.Refresh)
                     }
                 }
                 load is Load.Loading -> LoadingBox()
-                else -> EmptyState(Icons.Rounded.Movie, "Nothing here yet", "TMDB has no titles for this chart right now.")
+                else -> EmptyState(Icons.Rounded.Movie, "Nothing here yet", "TMDB has no titles for this chart right now.", Modifier.align(Alignment.Center).fillMaxWidth(STATE_WIDTH))
             }
         }
     }

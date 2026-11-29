@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import com.kirtanya.reel.ui.common.rowStart
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -129,6 +130,7 @@ fun TvCategories(onOpenDest: (Dest) -> Unit) {
     // The tile the remote was last on: read only when the page opens, so a focus move recomposes nothing.
     val last = rememberSaveable { mutableIntStateOf(0) }
     val grid = rememberLazyGridState()
+    val topScope = rememberCoroutineScope()
     // Heading, "Top charts", the chart tiles, "Genres", the genre tiles, "Languages", the language tiles.
     fun gridIndex(tile: Int) = when {
         tile < charts.size -> 2 + tile
@@ -151,7 +153,11 @@ fun TvCategories(onOpenDest: (Dest) -> Unit) {
             }
             item(span = { GridItemSpan(maxLineSpan) }, key = "charts", contentType = "section") { SectionHeader("Top charts") }
             itemsIndexed(charts, key = { _, c -> c.key }, contentType = { _, _ -> "tile" }) { i, c ->
-                ChartTile(c, Modifier.focusRequester(requesters[i]), onFocus = { last.intValue = i }) { onOpenDest(Dest.Chart(c)) }
+                ChartTile(c, Modifier.focusRequester(requesters[i]), onFocus = {
+                    last.intValue = i
+                    // The top row: scroll right up so the page's heading shows again (back from lower down).
+                    if (i < TileColumns && grid.firstVisibleItemIndex > 0 || i < TileColumns && grid.firstVisibleItemScrollOffset > 0) topScope.launch { grid.animateScrollToItem(0) }
+                }) { onOpenDest(Dest.Chart(c)) }
             }
             item(span = { GridItemSpan(maxLineSpan) }, key = "genres", contentType = "section") {
                 SectionHeader("Genres", Modifier.padding(top = Tokens.Space.m))
@@ -286,8 +292,13 @@ fun TvCategoryPage(dest: Dest.Category, onOpen: (TitleSummary) -> Unit) {
         )
         // One kind only (Horror has no shows): nothing to switch between.
         if (category.types.size > 1) {
-            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
-                SearchKind.entries.forEach { k -> TvTab(k.label, null, selected = kind == k) { kind = k; restored = true; focused.value = null } }
+            // ▲ from the grid lands on the selected tab, not the nearest (which would select itself and swap the list).
+            com.kirtanya.reel.ui.common.EnterRowAtStart(always = true) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
+                    SearchKind.entries.forEach { k ->
+                        TvTab(k.label, null, selected = kind == k, modifier = Modifier.rowStart(kind == k)) { kind = k; restored = true; focused.value = null }
+                    }
+                }
             }
         } else {
             Spacer(Modifier.height(36.dp))
@@ -314,12 +325,12 @@ fun TvCategoryPage(dest: Dest.Category, onOpen: (TitleSummary) -> Unit) {
                 }
                 paging.failed != null -> {
                     RequestFocusOnce(retryFocus)
-                    EmptyState(Icons.Rounded.Refresh, "Couldn't load ${category.label}", paging.failed.orEmpty()) {
+                    EmptyState(Icons.Rounded.Refresh, "Couldn't load ${category.label}", paging.failed.orEmpty(), Modifier.align(Alignment.Center).fillMaxWidth(STATE_WIDTH)) {
                         ReelButton("Try again", paging::retry, Modifier.focusRequester(retryFocus), kind = ButtonKind.Secondary, icon = Icons.Rounded.Refresh)
                     }
                 }
                 paging.loading || !paging.started -> LoadingBox()
-                else -> EmptyState(Icons.Rounded.Movie, "Nothing here yet", "TMDB has no popular ${category.label} titles right now.")
+                else -> EmptyState(Icons.Rounded.Movie, "Nothing here yet", "TMDB has no popular ${category.label} titles right now.", Modifier.align(Alignment.Center).fillMaxWidth(STATE_WIDTH))
             }
         }
     }
@@ -418,3 +429,6 @@ private class TitlePaging(private val startPages: Int, private val onPage: (Int)
         const val MAX_PAGES = 10
     }
 }
+
+/** Error and empty states sit centred in the page at this share of its width (the prototype), not spread edge to edge. */
+internal const val STATE_WIDTH = 0.6f

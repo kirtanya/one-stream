@@ -30,7 +30,8 @@ rm -rf "$out"
 mkdir -p app/build
 start=$SECONDS
 echo "Design rules: checking every screen (takes a few minutes)…"
-./gradlew :app:testDebugUnitTest --tests 'com.kirtanya.reel.design.*' --rerun --console=plain -q >"$log" 2>&1
+# The rule classes only: TvNavigationWalk (same package) isn't reported here and took ~50 of the ~60 minutes.
+./gradlew :app:testDebugUnitTest --tests 'com.kirtanya.reel.design.DesignRules' --tests 'com.kirtanya.reel.design.PlayerDesignRules' --tests 'com.kirtanya.reel.design.TokenRules' --rerun --console=plain -q >"$log" 2>&1
 gradle=$?
 secs=$((SECONDS - start))
 

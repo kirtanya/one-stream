@@ -40,11 +40,14 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.GlobalPositionAwareModifierNode
 import androidx.compose.ui.node.LayoutAwareModifierNode
 import androidx.compose.ui.node.TraversableNode
 import androidx.compose.ui.node.findNearestAncestor
+import androidx.compose.ui.node.requireDensity
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.InspectorInfo
@@ -90,6 +93,22 @@ fun Modifier.focusCard(
         .clip(shape)
         .okGuard(hasLongClick = onLongClick != null)
         .combinedClickable(interactionSource = interaction, indication = ripple(), onLongClick = onLongClick, onClick = onClick)
+}
+
+/**
+ * Where the element that has TV focus sits, in window pixels (+ its corner radius), so the options panel can open next to
+ * it without any caller passing a rectangle. Written only while the element is focused (a focused card moves only when its
+ * row scrolls); read once, when a panel opens. Null until something on the TV has had focus.
+ */
+internal object FocusAnchor {
+    @Volatile var bounds: Rect? = null
+    @Volatile var cornerPx: Float = 0f
+
+    fun record(coords: LayoutCoordinates, cornerPx: Float) {
+        if (!coords.isAttached) return
+        bounds = coords.boundsInWindow()
+        this.cornerPx = cornerPx
+    }
 }
 
 private val OkKeys = setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.ButtonA)
@@ -180,7 +199,17 @@ private class TvCardNode(
     override fun onPlaced(coordinates: LayoutCoordinates) { coords = coordinates }
     override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
         coords = coordinates
-        if (focused) host?.cardMoved(this)
+        if (focused) {
+            host?.cardMoved(this)
+            recordAnchor()
+        }
+    }
+
+    /** The options panel opens around the focused card (see [FocusAnchor]). */
+    private fun recordAnchor() {
+        val c = coords ?: return
+        val corner = (shape as? CornerBasedShape)?.topStart?.toPx(c.size.toSize(), requireDensity()) ?: 0f
+        FocusAnchor.record(c, corner)
     }
     override fun onDetach() {
         if (focused) host?.cardGone(this)
@@ -211,7 +240,7 @@ private class TvCardNode(
         val now = focusState.isFocused
         if (now == focused) return
         focused = now
-        if (now) onFocus?.invoke() else guard.reset()
+        if (now) { onFocus?.invoke(); recordAnchor() } else guard.reset()
         host?.let { if (now) it.cardFocused(this) else it.cardBlurred(this) }
         job?.cancel()
         val from = alpha
@@ -414,18 +443,27 @@ fun WithBringIntoView(spec: androidx.compose.foundation.gestures.BringIntoViewSp
 }
 
 /**
- * Wrap a TV row's LazyRow: the focused card stays at [sidePadding] and the row slides under it. Nothing on the phone.
+ * Wrap a TV row's LazyRow: the focused card stays at [sidePadding] and the row slides under it, and ▲ / ▼ enter it
+ * like [EnterRowAtStart]. Nothing on the phone.
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun FixedFocusRow(sidePadding: Dp, content: @Composable () -> Unit) {
+fun FixedFocusRow(
+    sidePadding: Dp,
+    /** The row's scroll state: ▲ / ▼ enter at the card on the start line (where the focused card always sits). */
+    state: androidx.compose.foundation.lazy.LazyListState? = null,
+    content: @Composable () -> Unit,
+) {
     if (!LocalIsTv.current) {
         content()
         return
     }
     val density = LocalDensity.current
     val spec = remember(density, sidePadding) { RowStartSpec(with(density) { sidePadding.toPx() }) }
-    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides spec, content = content)
+    // ▲ / ▼ into the row: its first card ([rowStart]) the first time, then the card you left there.
+    EnterRowAtStart(startIndex = { state?.startLineIndex() ?: 0 }) {
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides spec, content = content)
+    }
 }
 
 /**
@@ -446,12 +484,25 @@ val MinimalBringIntoView = object : androidx.compose.foundation.gestures.BringIn
     }
 }
 
+/** The index of the item sitting on a sliding row's start line (offset closest to 0; 0 while nothing is laid out). */
+fun androidx.compose.foundation.lazy.LazyListState.startLineIndex(): Int =
+    layoutInfo.visibleItemsInfo.minByOrNull { kotlin.math.abs(it.offset) }?.index ?: 0
+
+/**
+ * True while the TV rail has focus: a tab page that opens then (focus landed on its icon) must not pull the remote into
+ * itself; ► goes in. Pages' own first-focus requests check it ([RequestFocusOnce] does).
+ */
+val LocalRailHolds = androidx.compose.runtime.staticCompositionLocalOf<() -> Boolean> { { false } }
+
 /** Puts the remote's focus on [requester] once it's laid out (retries a few frames). */
 @Composable
 fun RequestFocusOnce(requester: androidx.compose.ui.focus.FocusRequester, key: Any? = Unit) {
+    val railHolds = LocalRailHolds.current
     androidx.compose.runtime.LaunchedEffect(key) {
         repeat(10) {
             androidx.compose.runtime.withFrameNanos { }
+            // The page opened because focus landed on its rail icon: the remote stays on the rail.
+            if (railHolds()) return@LaunchedEffect
             // requestFocus() never throws when the node isn't attached yet; the Boolean overload says if it worked.
             if (runCatching { requester.requestFocus(androidx.compose.ui.focus.FocusDirection.Enter) }.getOrDefault(false)) return@LaunchedEffect
         }
@@ -460,42 +511,73 @@ fun RequestFocusOnce(requester: androidx.compose.ui.focus.FocusRequester, key: A
 
 /** The first item of an [EnterRowAtStart] row: [rowStart] attaches it, and says while it's composed. */
 class RowStart {
-    val requester = androidx.compose.ui.focus.FocusRequester()
-    internal var composed = 0
+    /** The row's items that can take focus on entry, by index (only the composed ones). */
+    internal val items = HashMap<Int, androidx.compose.ui.focus.FocusRequester>()
+    /** Focus has been in the row: from then on the row's focusRestorer picks the card. */
+    internal var visited = false
 }
 
 val LocalRowStart = androidx.compose.runtime.staticCompositionLocalOf<RowStart?> { null }
 
-/** Marks the first item of a row: ↓ into the row lands here (see [EnterRowAtStart]). No-op outside one. */
+/** Marks the first item of a row: ▲ / ▼ into the row lands here (see [EnterRowAtStart]). No-op outside one. */
 @Composable
-fun Modifier.rowStart(first: Boolean = true): Modifier {
-    val start = LocalRowStart.current
-    if (!first || start == null) return this
-    androidx.compose.runtime.DisposableEffect(start) {
-        start.composed++
-        onDispose { start.composed-- }
+fun Modifier.rowStart(first: Boolean = true): Modifier = if (first) rowItem(0) else this
+
+/**
+ * Item [index] of a row whose entry point moves ([FixedFocusRow]: the card at the row's start line). No-op outside a
+ * row. Costs one FocusRequester per composed card and no recomposition when the row scrolls.
+ */
+@Composable
+fun Modifier.rowItem(index: Int): Modifier {
+    val start = LocalRowStart.current ?: return this
+    val requester = remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.DisposableEffect(start, index) {
+        start.items[index] = requester
+        onDispose { if (start.items[index] === requester) start.items.remove(index) }
     }
-    return this.focusRequester(start.requester)
+    return this.focusRequester(requester)
 }
 
 /**
- * TV: a row of a page (episodes, cast, reviews…) that ↓ enters at its first item ([rowStart]), not at
- * whatever sits right below the focused item. If that item isn't laid out (the row is scrolled along),
- * ↓ moves the usual way.
+ * TV: a row (Home's rows, a page's cast, reviews, episodes…) that ▲ / ▼ enter at its first item ([rowStart]) the
+ * first time, not at whatever card happens to sit above or below the focused one. Once you have been in the row, the
+ * row's own focusRestorer brings you back to the card you left, as on any TV home screen. If the first item isn't
+ * laid out (the row is scrolled along), the move goes the usual way.
  */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-fun EnterRowAtStart(content: @Composable () -> Unit) {
+fun EnterRowAtStart(
+    /** Enter at [rowStart] every time, not only the first (season tabs: the selected season). */
+    always: Boolean = false,
+    /** With [always]: brings the start item into the row when it isn't laid out (scrolled away), so it can take focus. */
+    bringIn: (suspend () -> Unit)? = null,
+    /** The item to enter at, read at the moment of the move (a sliding row: the card on its start line). */
+    startIndex: () -> Int = { 0 },
+    content: @Composable () -> Unit,
+) {
     val start = remember { RowStart() }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     androidx.compose.foundation.layout.Box(
         Modifier
+            .onFocusChanged { if (it.hasFocus) start.visited = true }
             .focusProperties {
-                onEnter = {
-                    // Only when the first item is composed (a row scrolled along may have let it go): then ↓ moves as usual.
-                    // The move itself goes ahead (cancelling it leaves the key unhandled, and the system then moves ↓ again
-                    // from wherever focus is); the first item takes focus on the next frame.
-                    if (requestedFocusDirection == androidx.compose.ui.focus.FocusDirection.Down && start.composed > 0) {
-                        scope.launch { start.requester.requestFocus() }
+                // A redirect, decided in the move itself: requesting the first item a frame later is too late, the row has
+                // already slid to the card the move picked and let the first one go.
+                @Suppress("DEPRECATION")
+                enter = { dir ->
+                    val vertical = dir == androidx.compose.ui.focus.FocusDirection.Down || dir == androidx.compose.ui.focus.FocusDirection.Up
+                    when {
+                        !vertical || !(always || !start.visited) -> androidx.compose.ui.focus.FocusRequester.Default
+                        start.items[startIndex()] != null -> start.items.getValue(startIndex())
+                        always && bringIn != null -> {
+                            scope.launch {
+                                bringIn()
+                                androidx.compose.runtime.withFrameNanos { }
+                                start.items[startIndex()]?.requestFocus()
+                            }
+                            androidx.compose.ui.focus.FocusRequester.Default
+                        }
+                        else -> androidx.compose.ui.focus.FocusRequester.Default
                     }
                 }
             }

@@ -72,6 +72,7 @@ import com.kirtanya.reel.ui.common.Load
 import com.kirtanya.reel.ui.common.LoadingBox
 import com.kirtanya.reel.ui.common.ReelButton
 import com.kirtanya.reel.ui.common.RequestFocusOnce
+import com.kirtanya.reel.ui.common.rowStart
 import com.kirtanya.reel.ui.common.focusCard
 import com.kirtanya.reel.ui.nav.Dest
 import com.kirtanya.reel.ui.theme.Tokens
@@ -88,7 +89,16 @@ fun DownloadEpisodesScreen(dest: Dest.DownloadEpisodes, isTv: Boolean, onBack: (
     val (load, retry) = rememberTitle(dest.ref)
     when (load) {
         Load.Loading -> LoadingBox()
-        is Load.Failed -> ErrorBox(load.message, { retry() })
+        // TV: the prototype's failed state (an icon, what happened, what to do); focus starts on Try again.
+        is Load.Failed -> if (isTv) {
+            val again = remember { FocusRequester() }
+            Box(Modifier.fillMaxSize().background(Tokens.Colors.canvas), contentAlignment = Alignment.Center) {
+                com.kirtanya.reel.ui.common.EmptyState(Icons.Rounded.Refresh, "Couldn't load this title", "Check your connection and try again.", Modifier.fillMaxWidth(0.6f)) {
+                    ReelButton("Try again", { retry() }, Modifier.focusRequester(again), kind = ButtonKind.Secondary, icon = Icons.Rounded.Refresh)
+                }
+            }
+            RequestFocusOnce(again)
+        } else ErrorBox(load.message, { retry() })
         is Load.Ready -> Picker(load.value, dest.season, isTv, onBack, onOpenDest)
     }
 }
@@ -159,16 +169,23 @@ private fun Picker(d: TitleDetails, startSeason: Int?, isTv: Boolean, onBack: ()
         selected = emptySet()
     }
 
+    val buttonFocus = remember { FocusRequester() }
+    val tabFocus = remember { FocusRequester() }
     val seasonTabs = @Composable {
         if (seasons.size > 1) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs), contentPadding = PaddingValues(horizontal = if (isTv) 0.dp else Tokens.Space.phoneGutter)) {
-                items(seasons, key = { it.number }) { s ->
-                    val n = selected.count { it.season == s.number }
-                    val label = if (n > 0) "${s.name} · $n" else s.name
-                    if (isTv) TvTab(label, null, selected = s.number == current) { season = s.number }
-                    else ReelButton(label, { season = s.number }, kind = if (s.number == current) ButtonKind.Primary else ButtonKind.Ghost)
+            val tabs = @Composable {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs), contentPadding = PaddingValues(horizontal = if (isTv) 0.dp else Tokens.Space.phoneGutter)) {
+                    items(seasons, key = { it.number }) { s ->
+                        val n = selected.count { it.season == s.number }
+                        val label = if (n > 0) "${s.name} · $n" else s.name
+                        val chosen = s.number == current
+                        if (isTv) TvTab(label, null, selected = chosen, modifier = if (chosen) Modifier.focusRequester(tabFocus).rowStart() else Modifier) { season = s.number }
+                        else ReelButton(label, { season = s.number }, kind = if (chosen) ButtonKind.Selected else ButtonKind.Ghost)
+                    }
                 }
             }
+            // TV: coming into the tabs lands on the chosen season, not the nearest one.
+            if (isTv) com.kirtanya.reel.ui.common.EnterRowAtStart(always = true) { tabs() } else tabs()
         }
     }
     val tickRow = @Composable { modifier: Modifier ->
@@ -191,8 +208,19 @@ private fun Picker(d: TitleDetails, startSeason: Int?, isTv: Boolean, onBack: ()
     }
 
     if (isTv) {
-        val buttonFocus = remember { FocusRequester() }
-        if (ready) RequestFocusOnce(buttonFocus)
+        // Opens on Download when episodes start ticked; with nothing ticked that button is disabled and can't take focus,
+        // so it opens on the chosen season tab instead. Placed once: unticking later doesn't move focus.
+        var placed by remember { mutableStateOf(false) }
+        val railHolds = com.kirtanya.reel.ui.common.LocalRailHolds.current
+        LaunchedEffect(ready, current) {
+            if (!ready || current == null || placed) return@LaunchedEffect
+            repeat(10) {
+                androidx.compose.runtime.withFrameNanos { }
+                if (railHolds()) return@LaunchedEffect
+                val target = if (selected.isNotEmpty()) buttonFocus else tabFocus
+                if (runCatching { target.requestFocus(androidx.compose.ui.focus.FocusDirection.Enter) }.getOrDefault(false)) { placed = true; return@LaunchedEffect }
+            }
+        }
         Row(Modifier.fillMaxSize().background(Tokens.Colors.canvas).padding(horizontal = Tokens.Space.tvSafeH, vertical = Tokens.Space.tvSafeV)) {
             Column(Modifier.weight(1f).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
                 Heading(d, isTv)
@@ -260,7 +288,7 @@ private fun Options(
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
             Text("Quality", style = Tokens.Type.label, color = Tokens.Colors.text)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
-                BulkQuality.entries.forEach { q -> ReelButton(q.label, { onQuality(q) }, kind = if (q == quality) ButtonKind.Primary else ButtonKind.Ghost) }
+                BulkQuality.entries.forEach { q -> ReelButton(q.label, { onQuality(q) }, kind = if (q == quality) ButtonKind.Selected else ButtonKind.Ghost) }
             }
             Text(quality.note, style = Tokens.Type.caption, color = Tokens.Colors.textSecondary, maxLines = 2)
         }

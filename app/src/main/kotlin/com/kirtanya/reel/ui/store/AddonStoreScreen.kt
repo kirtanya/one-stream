@@ -214,7 +214,7 @@ private fun StoreRow(addon: StoreAddon, installed: Boolean, isTv: Boolean, onAdd
 private fun StoreChips(facets: com.kirtanya.reel.core.store.StoreFacets, query: StoreQuery, onChange: (StoreQuery) -> Unit) {
     @Composable
     fun <T> chip(c: StoreChip<T>, on: Boolean, toggle: () -> Unit) =
-        ReelButton("${c.label} · ${c.count}", toggle, kind = if (on) ButtonKind.Primary else ButtonKind.Ghost)
+        ReelButton("${c.label} · ${c.count}", toggle, kind = if (on) ButtonKind.Selected else ButtonKind.Ghost)
     fun <T> Set<T>.flip(v: T) = if (v in this) this - v else this + v
 
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {

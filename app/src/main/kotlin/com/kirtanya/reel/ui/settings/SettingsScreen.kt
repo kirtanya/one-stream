@@ -332,6 +332,7 @@ private fun SettingsHome(
         phone.tvs.joinToString { it.name }.ifEmpty { null }?.let { "Paired with $it" } ?: "Send your sources to a TV"
     }
 
+    val hiddenCount = app.hidden.titles.collectAsState(initial = emptyList()).value.size
     fun summary(page: SettingsPage): String = when (page) {
         SettingsPage.Appearance -> listOfNotNull(
             if (isTv) null else "${AccentState.themeMode.label} theme",
@@ -351,7 +352,7 @@ private fun SettingsHome(
         SettingsPage.Storage -> if (cacheBytes < 0) "Not kept" else "Not kept · ${formatBytes(cacheBytes)}"
         SettingsPage.HomeStorage -> homeStorageSummary(home, isTv)
         SettingsPage.HomeLayout -> homeLayoutSummary(isTv)
-        SettingsPage.History -> historySummary(app)
+        SettingsPage.History -> historySummary(app, hiddenCount)
         SettingsPage.SourcePrefs -> sourcePrefsSummary(app.sourcePrefs.state.value)
         SettingsPage.About -> "One Stream ${BuildConfig.VERSION_NAME}"
     }
@@ -471,7 +472,8 @@ internal fun PageList(
                 top = if (isTv) (if (panel) Tokens.Space.tvSafeV else Tokens.Space.l) else 0.dp,
                 bottom = if (isTv) Tokens.Space.tvSafeV else Tokens.Space.bottomBarClearance + Tokens.Space.xl,
             ),
-            verticalArrangement = Arrangement.spacedBy(Tokens.Space.m),
+            // TV: the prototype's denser page (cards closer together, so more of the page fits the screen).
+            verticalArrangement = Arrangement.spacedBy(if (isTv) Tokens.Space.s else Tokens.Space.m),
             content = content,
         )
     }
@@ -493,8 +495,8 @@ internal fun PageTitle(title: String, subtitle: String?, isTv: Boolean, onBack: 
         if (onBack != null && !isTv) GlassIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack)
         Column(Modifier.weight(1f)) {
             if (onBack != null && isTv && !LocalTwoPane.current) Text("Settings  ›", style = Tokens.Type.caption, color = Tokens.Colors.textSecondary)
-            // TV: the page name is the hero line, like a Netflix / Hotstar settings page.
-            Text(title, style = if (isTv && onBack == null && !LocalSettingsPanel.current) Tokens.Type.hero else if (onBack == null) Tokens.Type.display else Tokens.Type.title, color = Tokens.Colors.text)
+            // TV: the page name is a display line (the prototype: hero was too big beside the rail).
+            Text(title, style = if (isTv && onBack == null && !LocalSettingsPanel.current) Tokens.Type.display else if (onBack == null) Tokens.Type.display else Tokens.Type.title, color = Tokens.Colors.text)
             if (subtitle != null) Text(subtitle, style = Tokens.Type.caption, color = Tokens.Colors.textSecondary)
         }
     }
@@ -503,10 +505,19 @@ internal fun PageTitle(title: String, subtitle: String?, isTv: Boolean, onBack: 
 /** A plain card for a page's content (no title: the page has one). */
 @Composable
 internal fun Section(title: String? = null, note: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.widthIn(max = 860.dp), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
+    // TV: label close to its card, the card borderless with less padding (the prototype's density).
+    val tv = com.kirtanya.reel.ui.common.LocalIsTv.current
+    Column(Modifier.widthIn(max = 860.dp), verticalArrangement = Arrangement.spacedBy(if (tv) Tokens.Space.xs else Tokens.Space.s)) {
         if (title != null) GroupLabel(title)
-        ReelCard(Modifier.fillMaxWidth(), content = content)
-        if (note != null) Text(note, style = Tokens.Type.caption, color = Tokens.Colors.textSecondary, modifier = Modifier.padding(horizontal = Tokens.Space.xs))
+        if (tv) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(Tokens.Radius.l)).background(Tokens.Colors.surface1)
+                    .padding(horizontal = Tokens.Space.l, vertical = Tokens.Space.m),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+                content = content,
+            )
+        } else ReelCard(Modifier.fillMaxWidth(), content = content)
+        if (note != null) Text(note, style = Tokens.Type.caption, color = Tokens.Colors.textSecondary, modifier = Modifier.padding(horizontal = if (tv) Tokens.Space.xxs else Tokens.Space.xs))
     }
 }
 
@@ -606,7 +617,7 @@ private fun SettingsDetail(page: SettingsPage, isTv: Boolean, onOpen: (SettingsP
                     Section("Audio language", note = "Used to rank sources and to pick the sound track. Original language: Hindi for a Hindi film, English for the rest.") {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
                             com.kirtanya.reel.core.player.AudioLanguage.entries.forEach { choice ->
-                                ReelButton(choice.label, { app.playbackSettings.update { it.copy(audioLanguage = choice) } }, kind = if (playback.audioLanguage == choice) ButtonKind.Primary else ButtonKind.Ghost)
+                                ReelButton(choice.label, { app.playbackSettings.update { it.copy(audioLanguage = choice) } }, kind = if (playback.audioLanguage == choice) ButtonKind.Selected else ButtonKind.Ghost)
                             }
                         }
                     }
@@ -615,7 +626,7 @@ private fun SettingsDetail(page: SettingsPage, isTv: Boolean, onOpen: (SettingsP
                     Section("Subtitle language") {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
                             (listOf<Pair<String?, String>>(null to "Off") + PlaybackSettings.LANGUAGES).forEach { (code, name) ->
-                                ReelButton(name, { app.playbackSettings.update { it.copy(subtitleLanguage = code) } }, kind = if (playback.subtitleLanguage == code) ButtonKind.Primary else ButtonKind.Ghost)
+                                ReelButton(name, { app.playbackSettings.update { it.copy(subtitleLanguage = code) } }, kind = if (playback.subtitleLanguage == code) ButtonKind.Selected else ButtonKind.Ghost)
                             }
                         }
                     }
@@ -771,7 +782,8 @@ private fun AccentPreview() {
 internal fun ToggleRow(title: String, subtitle: String, checked: Boolean, onRemove: (() -> Unit)? = null, onToggle: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
         Row(
-            Modifier.weight(1f).focusCard(shape = RoundedCornerShape(Tokens.Radius.m), onClick = onToggle).padding(vertical = Tokens.Space.s, horizontal = Tokens.Space.xs),
+            Modifier.weight(1f).focusCard(shape = RoundedCornerShape(Tokens.Radius.m), onClick = onToggle)
+                .then(if (com.kirtanya.reel.ui.common.LocalIsTv.current) Modifier.padding(vertical = Tokens.Space.xs, horizontal = Tokens.Space.s) else Modifier.padding(vertical = Tokens.Space.s, horizontal = Tokens.Space.xs)),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m),
         ) {
@@ -809,6 +821,22 @@ internal fun AddField(
     multiLine: Boolean = false,
     onAdd: () -> Unit,
 ) {
+    // TV, single line: the field with Add beside it (the prototype), a white border when focused.
+    if (com.kirtanya.reel.ui.common.LocalIsTv.current && !multiLine) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
+            OutlinedTextField(
+                value, onChange, Modifier.weight(1f), singleLine = true, keyboardOptions = keyboardOptions,
+                shape = RoundedCornerShape(Tokens.Radius.m),
+                placeholder = { Text(placeholder, maxLines = 1) },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = Tokens.Colors.surface2, unfocusedContainerColor = Tokens.Colors.surface2,
+                    focusedBorderColor = Tokens.Colors.text, unfocusedBorderColor = Tokens.Colors.hairlineStrong,
+                ),
+            )
+            ReelButton(if (busy) "…" else button, onAdd, kind = ButtonKind.Secondary, icon = Icons.Rounded.Add, enabled = ready && !busy)
+        }
+        return
+    }
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
         OutlinedTextField(
             value, onChange, Modifier.fillMaxWidth(), singleLine = !multiLine, maxLines = if (multiLine) 5 else 1, keyboardOptions = keyboardOptions,

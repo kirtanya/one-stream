@@ -7,6 +7,8 @@ import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -65,10 +67,14 @@ fun SourceOptionsDialog(
     val favourite = mark?.favourite == true
     val starred = mark?.starred == true
     val first = remember { FocusRequester() }
+    // TV (docs/DECISIONS.md 2026-11-29): a narrower menu without "Stream only" (OK already starts it) and without Close (Back closes it).
+    val tv = com.kirtanya.reel.ui.common.LocalIsTv.current
     fun then(block: () -> Unit) = { block(); onDismiss() }
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = if (tv) Modifier.width(TV_WIDTH) else Modifier,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = !tv),
         containerColor = Tokens.Colors.surface1,
         title = {
             Text(
@@ -91,7 +97,7 @@ fun SourceOptionsDialog(
                 if (LauncherPage.downloadable(s)) {
                     ReelButton("Download file", then(onDownload), wide, kind = ButtonKind.Secondary, icon = Icons.Rounded.Download)
                 }
-                if (s.kind == SourceKind.TORRENT) {
+                if (s.kind == SourceKind.TORRENT && !tv) {
                     ReelButton("Stream only (not saved)", then { streamOnly(context, s, label) }, wide, kind = ButtonKind.Secondary, icon = Icons.Rounded.Bolt)
                 }
                 if (s.kind != SourceKind.EXTERNAL && !s.isExtra) {
@@ -112,7 +118,7 @@ fun SourceOptionsDialog(
             }
         },
         confirmButton = {},
-        dismissButton = { ReelButton("Close", onDismiss, kind = ButtonKind.Ghost) },
+        dismissButton = if (tv) null else ({ ReelButton("Close", onDismiss, kind = ButtonKind.Ghost) }),
     )
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
 }
@@ -146,4 +152,5 @@ private fun share(context: Context, text: String, label: String) {
 
 private fun toast(context: Context, text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 
+private val TV_WIDTH = 340.dp
 private const val STREAM_ONLY_IDLE_MS = 20 * 60_000L

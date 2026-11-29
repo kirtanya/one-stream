@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -149,12 +150,11 @@ fun SectionHeader(title: String, modifier: Modifier = Modifier, action: String? 
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = Tokens.Type.heading, color = Tokens.Colors.text, modifier = Modifier.weight(1f))
         if (action != null && onAction != null) {
-            Text(
-                action,
-                style = Tokens.Type.label,
-                color = Tokens.Colors.accentBright,
-                modifier = Modifier.focusCard(shape = RoundedCornerShape(Tokens.Radius.pill), onClick = onAction).padding(horizontal = Tokens.Space.s, vertical = Tokens.Space.xs),
-            )
+            // 48 dp tall on its own: the heading beside it stops Compose from growing the touch area (phone rule 1).
+            Box(
+                Modifier.focusCard(shape = RoundedCornerShape(Tokens.Radius.pill), onClick = onAction).heightIn(min = 48.dp).padding(horizontal = Tokens.Space.s),
+                contentAlignment = Alignment.Center,
+            ) { Text(action, style = Tokens.Type.label, color = Tokens.Colors.accentBright) }
         }
     }
 }

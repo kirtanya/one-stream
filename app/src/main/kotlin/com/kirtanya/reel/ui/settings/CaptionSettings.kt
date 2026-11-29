@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -82,12 +83,17 @@ private fun <T> Choices(
     onExtra: () -> Unit = {},
     onPick: (T) -> Unit,
 ) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
+    // TV: ghost chips sit edge to edge, nudged left so the first label lines up with the card's text (the prototype).
+    val tv = com.kirtanya.reel.ui.common.LocalIsTv.current
+    FlowRow(
+        if (tv) Modifier.offset(x = -Tokens.Space.xs) else Modifier,
+        horizontalArrangement = Arrangement.spacedBy(if (tv) 0.dp else Tokens.Space.s), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+    ) {
         val extraOn = extra?.second == true
         values.forEach { v ->
-            ReelButton(label(v), { onPick(v) }, kind = if (!extraOn && v == selected) ButtonKind.Primary else ButtonKind.Ghost)
+            ReelButton(label(v), { onPick(v) }, kind = if (!extraOn && v == selected) ButtonKind.Selected else ButtonKind.Ghost)
         }
-        if (extra != null) ReelButton(extra.first, onExtra, kind = if (extraOn) ButtonKind.Primary else ButtonKind.Ghost)
+        if (extra != null) ReelButton(extra.first, onExtra, kind = if (extraOn) ButtonKind.Selected else ButtonKind.Ghost)
     }
 }
 

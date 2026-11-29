@@ -171,13 +171,10 @@ private fun Header(state: DownloadButtonState) {
 /** Same words and buttons as the Downloads screen's delete. */
 @Composable
 fun DeleteDownloadDialog(name: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Tokens.Colors.surface1,
-        title = { Text("Delete “$name”?", style = Tokens.Type.heading, color = Tokens.Colors.text, maxLines = 4, overflow = TextOverflow.Ellipsis) },
-        text = { Text("This removes the download and its files from this device.", style = Tokens.Type.body, color = Tokens.Colors.textSecondary) },
-        confirmButton = { ReelButton("Delete", onConfirm, kind = ButtonKind.Primary, icon = Icons.Rounded.Delete) },
-        dismissButton = { ReelButton("Keep it", onDismiss, kind = ButtonKind.Ghost) },
+    ConfirmDialog(
+        "Delete “$name”?", "This removes the download and its files from this device.", onDismiss,
+        confirm = { ReelButton("Delete", onConfirm, kind = ButtonKind.Primary, icon = Icons.Rounded.Delete) },
+        dismiss = { ReelButton("Keep it", onDismiss, kind = ButtonKind.Ghost) },
     )
 }
 

@@ -48,8 +48,8 @@ object PlayerSources {
         return PlayerSourcePage(rows, searching, empty = if (searching == null && !others) NONE_FOUND else null)
     }
 
-    /** [omitLanguage]: a language the row shows another way (the TV's "Hindi" tag), so the detail doesn't say it twice. */
-    fun row(s: Source, current: Boolean, omitLanguage: String? = null): PlayerSourceRow {
+    /** [withLanguages] false: the row shows the languages another way (the TV's languages caption), so the detail leaves them out. */
+    fun row(s: Source, current: Boolean, withLanguages: Boolean = true): PlayerSourceRow {
         // Quality, size and the two tags that matter most (HDR / Dolby Vision / Atmos…).
         val title = (listOfNotNull(s.quality.label, s.sizeBytes?.let(ByteSize::format)) + SourceFacts.tags(s).filterNot { s.quality.label.contains(it) }.take(2)).joinToString(" · ")
         val swarm = SourceFacts.swarm(s)
@@ -59,8 +59,11 @@ object PlayerSources {
             // The real counts when the addon gives them (easier to compare than Strong / OK), else the health word.
             else -> swarm ?: SeedHealth.of(s)?.label
         }
-        val languages = SourceFacts.languages(s).filter { it != omitLanguage }.take(3).joinToString(", ").ifEmpty { null }
+        val languages = if (withLanguages) languagesCaption(s) else null
         val detail = listOfNotNull(SourceFacts.providerLabel(s.provider), peers, languages).joinToString(" · ")
         return PlayerSourceRow(s, title, detail, current)
     }
+
+    /** "Hindi, English": the release's named languages (three at most), or null when it names none. */
+    fun languagesCaption(s: Source): String? = SourceFacts.languages(s).take(3).joinToString(", ").ifEmpty { null }
 }

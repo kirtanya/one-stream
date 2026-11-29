@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -50,13 +51,14 @@ import com.kirtanya.reel.ui.common.Load
 import com.kirtanya.reel.ui.common.LocalIsTv
 import com.kirtanya.reel.ui.common.RowHeader
 import com.kirtanya.reel.ui.common.rowGap
+import com.kirtanya.reel.ui.common.rowItem
+import com.kirtanya.reel.ui.common.PosterOptions
 import com.kirtanya.reel.ui.common.PosterRow
 import com.kirtanya.reel.ui.common.RemoteImage
 import com.kirtanya.reel.ui.common.focusCard
 import com.kirtanya.reel.ui.common.metaLine
 import com.kirtanya.reel.ui.common.rememberCatalog
 import com.kirtanya.reel.ui.common.rememberLoad
-import com.kirtanya.reel.ui.common.rememberWatchlistToggler
 import com.kirtanya.reel.ui.theme.Tokens
 
 /**
@@ -122,11 +124,13 @@ fun TitleRow(
         return
     }
     val width = if (isTv) TvCards.landscapeWidth(HomeLayout.tvCardSize) else Tokens.Cinema.wideCardPhone
-    val toggleSaved = rememberWatchlistToggler()
+    // One options dialog for the whole row (like PosterRow), not one state per card.
+    var optionsFor by remember { mutableStateOf<TitleSummary?>(null) }
+    optionsFor?.let { PosterOptions(it, onOpen = { onOpen(it) }, onDismiss = { optionsFor = null }) }
     val imdb = if (isTv) com.kirtanya.reel.ui.common.rememberImdbRatings(items) else null
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
         RowHeader(title, sidePadding)
-        FixedFocusRow(sidePadding) {
+        FixedFocusRow(sidePadding, listState) {
             LazyRow(
                 modifier = Modifier.focusRestorer(),
                 state = listState,
@@ -136,7 +140,7 @@ fun TitleRow(
                 itemsIndexed(items, key = { _, it -> it.ref.toString() }, contentType = { _, _ -> "wide" }) { i, item ->
                     WideCard(
                         item, width, if (i == 0) firstFocus else null,
-                        onFocus = onFocus?.let { { it(item) } }, onLongClick = { toggleSaved(item) }, onClick = { onOpen(item) },
+                        onFocus = onFocus?.let { { it(item) } }, onLongClick = { optionsFor = item }, onClick = { onOpen(item) }, index = i,
                         imdb = { imdb?.value?.get(item.ref) },
                     )
                 }
@@ -160,6 +164,7 @@ private fun WideCard(
     onFocus: (() -> Unit)?,
     onLongClick: () -> Unit,
     onClick: () -> Unit,
+    index: Int = -1,
     /** TV: the title's IMDb rating once known (read only by the line above the card). */
     imdb: () -> Double? = { null },
 ) {
@@ -167,6 +172,7 @@ private fun WideCard(
     val shape = RoundedCornerShape(Tokens.Radius.media)
     val frame = Modifier
         .then(if (firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier)
+        .then(if (index >= 0) Modifier.rowItem(index) else Modifier)
         .then(if (tv) Modifier.width(width) else Modifier.fillMaxWidth())
         .aspectRatio(16f / 9f)
         .focusCard(shape = shape, onFocus = onFocus, onLongClick = onLongClick, outset = tv, onClick = onClick)
@@ -268,11 +274,13 @@ fun NewEpisodesRow(
     val today = remember { java.time.LocalDate.now() }
     val width = if (isTv) TvCards.stillWidth else Tokens.Cinema.wideCardPhone
     val shape = RoundedCornerShape(Tokens.Radius.media)
+    val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
         RowHeader("New episodes", sidePadding)
-        FixedFocusRow(sidePadding) {
+        FixedFocusRow(sidePadding, rowState) {
             LazyRow(
                 modifier = Modifier.focusRestorer(),
+                state = rowState,
                 contentPadding = PaddingValues(horizontal = sidePadding, vertical = Tokens.Space.s),
                 horizontalArrangement = Arrangement.spacedBy(rowGap),
             ) {
@@ -280,6 +288,7 @@ fun NewEpisodesRow(
                     val upcoming = e.date.isAfter(today)
                     val frame = Modifier
                         .then(if (i == 0 && firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier)
+                        .rowItem(i)
                         .then(if (isTv) Modifier.width(width) else Modifier.fillMaxWidth())
                         .aspectRatio(16f / 9f)
                         .focusCard(shape = shape, onFocus = onFocus?.let { { it(e.show) } }, outset = isTv, onClick = { onOpen(e.show) })

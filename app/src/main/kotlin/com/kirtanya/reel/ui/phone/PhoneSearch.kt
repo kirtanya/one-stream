@@ -143,7 +143,7 @@ fun PhoneSearch(onOpen: (TitleSummary) -> Unit, onOpenDest: (Dest) -> Unit = {},
 @Composable
 fun KindChips(kind: SearchKind, onChange: (SearchKind) -> Unit, modifier: Modifier = Modifier) {
     LazyRow(modifier, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
-        items(SearchKind.entries) { k -> ReelButton(k.label, { onChange(k) }, kind = if (kind == k) ButtonKind.Primary else ButtonKind.Ghost) }
+        items(SearchKind.entries) { k -> ReelButton(k.label, { onChange(k) }, kind = if (kind == k) ButtonKind.Selected else ButtonKind.Ghost) }
     }
 }
 
@@ -323,7 +323,14 @@ fun SearchResults(
                 }
             } ?: Modifier
             PosterCard(
-                item, width = null, onClick = { onOpen(item) }, modifier = first.then(gridMove), showText = showText, onFocus = onFocusItem?.let { f -> { f(item) } },
+                item, width = null, onClick = { onOpen(item) }, modifier = first.then(gridMove), showText = showText,
+                onFocus = onFocusItem?.let { f ->
+                    {
+                        f(item)
+                        // TV top row: scroll right up so the heading ("Trending this week", "N results") shows again.
+                        if (tvColumns != null && i < tvColumns && (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0)) scope.launch { gridState.animateScrollToItem(0) }
+                    }
+                },
                 imdb = imdb?.let { m -> { m.value[item.ref] } },
             )
         }

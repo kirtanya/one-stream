@@ -17,6 +17,8 @@ class RenderData(
     val storage: Pair<Long, Long>? = null,
     /** Free bytes on the USB disk when it is in play (Downloads screen, docs/HOME_DISK.md §24.7); null = no disk. */
     val usbFree: Long? = null,
+    /** TV Downloads: the measured internet speed in Mbps (renders have no line meter); null = not measured. */
+    val lineMbps: Double? = null,
     /** The Sources screen's search, whatever the title (null inside = still getting ready). */
     val sourceSearch: (() -> SourceSearch?)? = null,
     val installed: SourcesState? = null,

@@ -227,7 +227,7 @@ private fun TitleBody(d: TitleDetails, initialSeason: Int?, onPlay: (Int?, Int?)
                         (episodes as? Load.Ready)?.let { SeasonDownloadLine(downloads, season, it.value.size, Modifier.padding(horizontal = gutter)) }
                         LazyRow(contentPadding = PaddingValues(horizontal = gutter), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
                             items(d.seasons, key = { it.number }) { s ->
-                                ReelButton(s.name, { season = s.number }, kind = if (s.number == season) ButtonKind.Primary else ButtonKind.Ghost)
+                                ReelButton(s.name, { season = s.number }, kind = if (s.number == season) ButtonKind.Selected else ButtonKind.Ghost)
                             }
                         }
                     }

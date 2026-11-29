@@ -114,7 +114,7 @@ private fun BackendCard(isTv: Boolean) {
                 val label = if (b == HomeBackend.USB && !isTv) "USB disk in your TV" else b.label
                 ReelButton(
                     label, { app.home.update { it.copy(backend = b) } },
-                    kind = if (chosen == b) ButtonKind.Primary else ButtonKind.Ghost,
+                    kind = if (chosen == b) ButtonKind.Selected else ButtonKind.Ghost,
                     icon = if (b == HomeBackend.USB) Icons.Rounded.Usb else Icons.Rounded.NetworkCheck,
                 )
             }
@@ -264,7 +264,7 @@ private fun DownloadsCard() {
         // 4 dp above and below: the 40 dp buttons keep a full 48 dp touch area next to the label and the rows.
         FlowRow(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
             listOf(DownloadWhere.AT_HOME, DownloadWhere.ON_PHONE, DownloadWhere.ASK).forEach { w ->
-                ReelButton(if (w == DownloadWhere.ON_PHONE) "On this phone" else w.label, { app.home.update { it.copy(downloadWhere = w) } }, kind = if (s.downloadWhere == w) ButtonKind.Primary else ButtonKind.Ghost)
+                ReelButton(if (w == DownloadWhere.ON_PHONE) "On this phone" else w.label, { app.home.update { it.copy(downloadWhere = w) } }, kind = if (s.downloadWhere == w) ButtonKind.Selected else ButtonKind.Ghost)
             }
         }
         ToggleRow("Copy phone downloads to the home disk", "When you're home, finished downloads are copied there too.", s.copyPhoneDownloads) {
@@ -307,14 +307,14 @@ private fun CacheCard() {
             Text("Keep cached titles for", style = Tokens.Type.label, color = Tokens.Colors.text)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
                 RetentionSettings.DAY_CHOICES.forEach { d ->
-                    ReelButton(RetentionSettings.daysLabel(d), { set { it.copy(days = d) } }, kind = if (r.days == d) ButtonKind.Primary else ButtonKind.Ghost)
+                    ReelButton(RetentionSettings.daysLabel(d), { set { it.copy(days = d) } }, kind = if (r.days == d) ButtonKind.Selected else ButtonKind.Ghost)
                 }
             }
         }
         Text("Use up to ${r.cacheSharePct} % of the disk", style = Tokens.Type.label, color = Tokens.Colors.text)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
             RetentionSettings.SHARE_CHOICES.forEach { pct ->
-                ReelButton("$pct %", { set { it.copy(cacheSharePct = pct) } }, kind = if (r.cacheSharePct == pct) ButtonKind.Primary else ButtonKind.Ghost)
+                ReelButton("$pct %", { set { it.copy(cacheSharePct = pct) } }, kind = if (r.cacheSharePct == pct) ButtonKind.Selected else ButtonKind.Ghost)
             }
         }
         ToggleRow("Cache when I open a title", "The TV starts caching a title as soon as you open its details.", r.autoCacheDetails) { set { it.copy(autoCacheDetails = !it.autoCacheDetails) } }

@@ -51,7 +51,13 @@ import com.kirtanya.reel.ReelApp
 import com.kirtanya.reel.core.library.DownloadOrigin
 import com.kirtanya.reel.core.library.SourceMark
 import com.kirtanya.reel.core.library.SourceMarks
+import com.kirtanya.reel.core.player.SourceFilter
 import com.kirtanya.reel.core.player.TitleSourcePage
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import com.kirtanya.reel.core.player.TitleSourceRow
 import com.kirtanya.reel.core.player.TitleSources
 import com.kirtanya.reel.core.playback.ContinueWatching
@@ -71,7 +77,6 @@ import com.kirtanya.reel.ui.common.ButtonKind
 import com.kirtanya.reel.ui.common.ReelButton
 import com.kirtanya.reel.ui.common.RequestFocusOnce
 import com.kirtanya.reel.ui.common.focusCard
-import com.kirtanya.reel.ui.sources.HindiMark
 import com.kirtanya.reel.ui.sources.SourceOptionsDialog
 import com.kirtanya.reel.ui.sources.StartMark
 import com.kirtanya.reel.ui.sources.rankPrefs
@@ -83,7 +88,7 @@ import com.kirtanya.reel.ui.theme.Tokens
 
 /**
  * The sources of one film or episode, ready for the TV: the ranked [page], and what picking a row does. The title page
- * holds one for a film (its list sits on the page); [TvSourcePanel] holds one for the episode it was opened on.
+ * panel ([TvSourcesColumn]) holds one for the film or for the episode it shows.
  */
 @Stable
 class TvSourcePick(
@@ -100,6 +105,17 @@ class TvSourcePick(
     val req: SourceRequest? = null,
     val label: String = "",
     val marks: List<SourceMark> = emptyList(),
+    /** The language drop-down: preferred languages with counts, then Any language; [language] is the one shown. */
+    val languages: List<SourceFilter.LanguageOption> = emptyList(),
+    val language: String = SourceFilter.ANY,
+    val setLanguage: (String) -> Unit = {},
+    /** One tab per addon / plugin in that language, All first; [provider] is the selected one. */
+    val tabs: List<SourceFilter.Tab> = emptyList(),
+    val provider: String = SourceFilter.ALL,
+    val setProvider: (String) -> Unit = {},
+    /** Sources found in all, and after both filters ("12 of 40"). */
+    val total: Int = 0,
+    val shown: Int = 0,
 )
 
 /**
@@ -126,9 +142,20 @@ fun rememberTvSourcePick(d: TitleDetails, season: Int?, episode: Int?, episodeNa
     val entries by app.history.entries.collectAsState()
     var expanded by remember(req.key) { mutableStateOf(false) }
 
-    val ordered = remember(search, marks, notReadyTick) {
+    val all = remember(search, marks, notReadyTick) {
         com.kirtanya.reel.core.player.NotReadySources.demote(SourceMarks.order(search?.sources.orEmpty(), marks, req), com.kirtanya.reel.player.NotReadyMemory::isNotReady)
     }
+    // The two filters (docs/DECISIONS.md 2026-11-29). Until the user picks a language the page shows the best preferred
+    // one that has sources (else any); an addon tab that the language empties falls back to All.
+    var pickedLanguage by remember(req.key) { mutableStateOf<String?>(null) }
+    var pickedProvider by remember(req.key) { mutableStateOf(SourceFilter.ALL) }
+    val original = remember(d) { SourceFilter.originalName(d.originalLanguage) }
+    val languageOptions = remember(all, languages, original) { SourceFilter.languages(all, languages, original) }
+    val language = pickedLanguage?.takeIf { l -> languageOptions.any { it.language == l } } ?: SourceFilter.defaultLanguage(languageOptions)
+    val inLanguage = remember(all, language, original) { SourceFilter.apply(all, language, SourceFilter.ALL, original) }
+    val tabs = remember(inLanguage) { SourceFilter.tabs(inLanguage) }
+    val provider = SourceFilter.effectiveProvider(pickedProvider, tabs)
+    val ordered = remember(inLanguage, provider) { if (provider == SourceFilter.ALL) inLanguage else inLanguage.filter { SourceFilter.providerOf(it) == provider } }
     // The saved position of this very film / episode: any pick resumes there (the player reads history), so the top row says so.
     val resume = remember(entries, req) {
         entries.firstOrNull { it.playback.key == req.key }?.takeIf { ContinueWatching.resumePositionMs(it) > 0 }?.let { TitleSources.resumeLabel(it.positionMs) }
@@ -136,7 +163,9 @@ fun rememberTvSourcePick(d: TitleDetails, season: Int?, episode: Int?, episodeNa
     // Quick start: probe the direct links at the top as the list settles; recommend once the search is done, so the
     // group doesn't reshuffle with every answer that arrives.
     val runtimeMin = episodeRuntimeMin ?: d.runtimeMin
-    val candidates = remember(ordered, prefs) { TitleSources.quickCandidates(ordered) { SourceRanker.fits(it, prefs) } }
+    // From every source, not the filtered ones: switching a tab mustn't start new probes or reshuffle Quick start
+    // (TitleSources.page keeps only the quick ones that are in the filtered list).
+    val candidates = remember(all, prefs) { TitleSources.quickCandidates(all) { SourceRanker.fits(it, prefs) } }
     val probes by rememberStartProbes(candidates)
     val searchDone = search?.done == true
     val quick = remember(candidates, probes, searchDone) {
@@ -158,6 +187,9 @@ fun rememberTvSourcePick(d: TitleDetails, season: Int?, episode: Int?, episodeNa
     return TvSourcePick(
         page, expanded, expand = { expanded = true }, rescan = rescan, free = free, openFree = openFree,
         req = req, label = label, marks = marks,
+        languages = languageOptions, language = language, setLanguage = { pickedLanguage = it },
+        tabs = tabs, provider = provider, setProvider = { pickedProvider = it },
+        total = all.size, shown = ordered.size,
         play = { s -> com.kirtanya.reel.ui.sources.play(context, com.kirtanya.reel.ui.sources.playbackFor(d, epNumber, episodeName, stillPath, s)) },
         download = { s ->
             if (s.kind == SourceKind.EXTERNAL) android.widget.Toast.makeText(context, "This source can't be downloaded", android.widget.Toast.LENGTH_SHORT).show()
@@ -186,13 +218,17 @@ internal fun TvSourceRows(
     onClose: (() -> Unit)? = null,
     state: LazyListState = rememberLazyListState(),
     holdHint: String = HOLD_HINT,
+    /** ◄ / ► on a source row: the previous / next source tab. True when it switched (the key is used up). */
+    onStep: ((Int) -> Boolean)? = null,
+    /** Take focus when rows appear. False after a tab was selected by focusing it: focus stays on the tab. */
+    autoFocus: Boolean = true,
 ) {
     val page = pick.page
     // Hold OK opens this source's options; the first item (Play) takes focus, Back closes it.
     var options by remember { mutableStateOf<Source?>(null) }
     val empty = remember { FocusRequester() }
     val extra = remember { FocusRequester() }
-    if (page.rows.isNotEmpty()) RequestFocusOnce(first) else RequestFocusOnce(empty)
+    if (autoFocus) { if (page.rows.isNotEmpty()) RequestFocusOnce(first) else RequestFocusOnce(empty) }
     if (pick.expanded) RequestFocusOnce(extra)
     // The Quick start group arrives after the first rows (when the search is done) and pushes them down. Focus that
     // was still on the old first row goes to the new first row; a user who has moved on (or is elsewhere on the page) keeps theirs.
@@ -224,11 +260,11 @@ internal fun TvSourceRows(
             }
             if (quickRows.isNotEmpty()) item(key = "quick-title", contentType = "heading") { SourceGroupHeading("Quick start") }
             itemsIndexed(quickRows, key = { _, r -> r.key }, contentType = { _, _ -> "source" }) { i, r ->
-                SourceItem(r, i, page, pick, first, extra, focused, onPick) { options = it }
+                SourceItem(r, i, page, pick, first, extra, focused, onPick, onStep) { options = it }
             }
             if (quickRows.isNotEmpty() && restRows.isNotEmpty()) item(key = "rest-title", contentType = "heading") { SourceGroupHeading("Other sources") }
             itemsIndexed(restRows, key = { _, r -> r.key }, contentType = { _, _ -> "source" }) { i, r ->
-                SourceItem(r, i + quickRows.size, page, pick, first, extra, focused, onPick) { options = it }
+                SourceItem(r, i + quickRows.size, page, pick, first, extra, focused, onPick, onStep) { options = it }
             }
             if (page.more > 0) item(key = "all", contentType = "all") { TvAllSourcesRow(page.more, pick.expand) }
             val empty0 = page.empty
@@ -282,7 +318,7 @@ private fun SourceGroupHeading(text: String) {
 @Composable
 private fun SourceItem(
     r: TitleSourceRow, i: Int, page: TitleSourcePage, pick: TvSourcePick, first: FocusRequester, extra: FocusRequester,
-    focused: Array<String?>, onPick: (Source) -> Unit, onOptions: (Source) -> Unit,
+    focused: Array<String?>, onPick: (Source) -> Unit, onStep: ((Int) -> Boolean)?, onOptions: (Source) -> Unit,
 ) {
     val focus = when {
         i == 0 -> Modifier.focusRequester(first)
@@ -290,13 +326,17 @@ private fun SourceItem(
         else -> Modifier
     }
     val key = r.key
+    val step = if (onStep == null) Modifier else Modifier.onPreviewKeyEvent { k ->
+        if (k.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        when (k.key) { Key.DirectionLeft -> onStep(-1); Key.DirectionRight -> onStep(1); else -> false }
+    }
     TvSourceRow(
-        r, focus.onFocusChanged { if (it.hasFocus) focused[0] = key else if (focused[0] == key) focused[0] = null },
+        r, focus.then(step).onFocusChanged { if (it.hasFocus) focused[0] = key else if (focused[0] == key) focused[0] = null },
         onClick = { onPick(r.source) }, onLongClick = { onOptions(r.source) },
     )
 }
 
-/** One source: "1080p · 4.2 GB · HDR" over "Torrentio · 142 seeders · Hindi, English"; "Resume 42:10" on the right when it applies. */
+/** One source: "1080p · 4.2 GB · HDR" over "Hindi, English · Torrentio · 142 seeders"; "Resume 42:10" on the right when it applies. */
 @Composable
 private fun TvSourceRow(r: TitleSourceRow, modifier: Modifier, onClick: () -> Unit, onLongClick: () -> Unit) {
     Row(
@@ -311,7 +351,7 @@ private fun TvSourceRow(r: TitleSourceRow, modifier: Modifier, onClick: () -> Un
             // "Fast start" / "May buffer" leads the detail line: the detail is what gives way when the row is narrow.
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs), verticalAlignment = Alignment.CenterVertically) {
                 StartMark(r.speed)
-                if (r.hindi) HindiMark()
+                r.langs?.let { Text(it, style = Tokens.Type.caption, color = if (r.hindi) Tokens.Colors.accent else Tokens.Colors.textSecondary, maxLines = 1) }
                 Text(r.detail, Modifier.weight(1f, fill = false), style = Tokens.Type.caption, color = Tokens.Colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (r.tooBig) Text("Too big for this device", style = Tokens.Type.caption, color = Tokens.Colors.warn, maxLines = 1)
@@ -359,69 +399,3 @@ private fun TvAllSourcesRow(more: Int, onClick: () -> Unit) {
         )
     }
 }
-
-/**
- * The sources of one episode (or, with no [episode], of the film) as a panel over the title page (docs/TV_CLEAN_REDESIGN.md §5): ~40 % of the width on the right,
- * a solid surface. OK plays (or, with [download], downloads); hold OK opens the source options (Play, Download, ...); Back closes. Focus can't leave it while it's
- * open ([focusProperties] onExit cancels every move; focus that drops out is taken back at once; the page behind refuses it), and the title page puts it
- * back on the episode afterwards.
- */
-@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
-@Composable
-fun TvSourcePanel(d: TitleDetails, episode: Episode?, download: Boolean, onClose: () -> Unit) {
-    BackHandler(onBack = onClose)
-    val pick = rememberTvSourcePick(d, episode?.season, episode?.number, episode?.name, episode?.stillPath, episode?.runtimeMin)
-    val first = remember { FocusRequester() }
-    // Focus belongs inside while the panel is open. It drops out by itself whenever the focused row leaves the list: the
-    // "Close" under "Searching…" goes as the first sources arrive, a re-ranked answer moves the focused row away (the lazy
-    // list drops it once it's off screen), the Quick start group pushes rows down. The next press then landed on the title
-    // page behind (Play, an episode) and only Back + reopening fixed it. So for as long as the panel is open, whenever it
-    // has lost focus it takes it back on the next frames; the group hands it to its first row or button. Event-driven:
-    // nothing runs while focus stays put.
-    val panel = remember { FocusRequester() }
-    var inside by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        snapshotFlow { inside }.collect { now ->
-            if (now) return@collect
-            for (attempt in 0 until 30) {
-                withFrameNanos { }
-                if (inside) break
-                runCatching { panel.requestFocus(FocusDirection.Enter) }
-            }
-        }
-    }
-    Box(Modifier.fillMaxSize().background(Tokens.Colors.scrim)) {
-        Column(
-            Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(PANEL_SHARE)
-                .background(Tokens.Colors.surface1)
-                .border(Tokens.Size.hairline, Tokens.Colors.hairline)
-                .focusRequester(panel)
-                .onFocusChanged { inside = it.hasFocus }
-                .focusProperties { onExit = { cancelFocusChange() } }
-                .focusGroup()
-                .padding(start = Tokens.Space.xl, end = Tokens.Space.m, top = Tokens.Space.tvSafeV, bottom = Tokens.Space.tvSafeV),
-            verticalArrangement = Arrangement.spacedBy(Tokens.Space.m),
-        ) {
-            Column(Modifier.padding(end = Tokens.Space.m), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
-                Text(if (download) "Choose a source to download" else "Choose a source to play", style = Tokens.Type.caption, color = Tokens.Colors.textSecondary, maxLines = 1)
-                // A film (no episode): its title is the heading and there is no second line.
-                Text(
-                    if (episode == null) d.summary.title else listOfNotNull(EpisodeNumber(episode.season, episode.number).label, episode.name.ifBlank { null }).joinToString(" · "),
-                    style = Tokens.Type.heading, color = Tokens.Colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
-                if (episode != null) Text(d.summary.title, style = Tokens.Type.caption, color = Tokens.Colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            TvSourceRows(
-                pick, Modifier.weight(1f).fillMaxWidth(), first,
-                onPick = { s ->
-                    if (download) { pick.download(s); onClose() } else pick.play(s)
-                },
-                onClose = onClose,
-                holdHint = if (download) "OK downloads the source you pick" else HOLD_HINT,
-            )
-        }
-    }
-}
-
-/** The panel's share of the screen's width. */
-private const val PANEL_SHARE = 0.4f

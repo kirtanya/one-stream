@@ -1,6 +1,7 @@
 package com.kirtanya.reel.ui.tv
 
 import com.kirtanya.reel.ui.home.withoutHidden
+import com.kirtanya.reel.ui.home.TvHomeStyle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -135,7 +136,12 @@ fun TvHome(onOpen: (TitleSummary) -> Unit, onOpenDest: (Dest) -> Unit, onShowDow
             // TMDB answered but with nothing to show (e.g. a regional hiccup): say so instead of crashing.
             val rows = load.value.map { it.copy(items = it.items.withoutHidden(hidden)) }.filter { it.items.isNotEmpty() }
             if (rows.isEmpty()) TvHomeProblem("Nothing to show right now", "Couldn't get today's titles. Check your connection and try again.", { retry() }, onShowDownloads)
-            else TvHomeContent(rows.map { it.title to it.items }, continueItems, myList, because?.let { it.first to it.second.withoutHidden(hidden) }?.takeIf { it.second.isNotEmpty() }, newEpisodes, onOpen, onOpenDest)
+            else {
+                val becauseRow = because?.let { it.first to it.second.withoutHidden(hidden) }?.takeIf { it.second.isNotEmpty() }
+                if (HomeLayout.tvHomeStyle == TvHomeStyle.Stack) {
+                    TvStackHome(stackShelves(rows.map { it.title to it.items }, continueItems, myList, becauseRow, newEpisodes), onOpen, onOpenDest)
+                } else TvHomeContent(rows.map { it.title to it.items }, continueItems, myList, becauseRow, newEpisodes, onOpen, onOpenDest)
+            }
         }
     }
 }

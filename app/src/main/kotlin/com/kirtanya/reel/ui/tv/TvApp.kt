@@ -143,6 +143,17 @@ fun TvApp(
             if (runCatching { contentFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
         }
     }
+    // A tab opened from the page (Home's "Downloads", Open on: Downloads) and not from the rail: the remote goes into the
+    // new page instead of staying nowhere (the card it was on is gone, so the next press would land wherever Android
+    // puts it).
+    var railFocused by remember { mutableStateOf(false) }
+    // One lambda for the whole session (a new one each recomposition would recompose every screen under the local).
+    val railHolds: () -> Boolean = remember { { railFocused } }
+    var lastTab by remember { mutableStateOf(nav.tab) }
+    LaunchedEffect(nav.tab) {
+        if (nav.tab != lastTab && nav.top == null && !railFocused) focusContent++
+        lastTab = nav.tab
+    }
     BackHandler {
         when {
             nav.top != null -> nav.back()
@@ -160,6 +171,7 @@ fun TvApp(
         androidx.compose.material3.LocalMinimumInteractiveComponentSize provides androidx.compose.ui.unit.Dp.Unspecified,
         com.kirtanya.reel.ui.common.LocalIsTv provides true,
         com.kirtanya.reel.ui.common.LocalUndo provides undo,
+        com.kirtanya.reel.ui.common.LocalRailHolds provides railHolds,
     ) {
     val back: () -> Unit = { nav.back() }
     val open: (Dest) -> Unit = { nav.open(it) }
@@ -200,7 +212,7 @@ fun TvApp(
                             Tab.Movies -> TvTypeHome(MediaType.MOVIE, onOpen = openTitle, onOpenDest = open, onShowDownloads = { nav.select(Tab.Downloads) })
                             Tab.Shows -> TvTypeHome(MediaType.TV, onOpen = openTitle, onOpenDest = open, onShowDownloads = { nav.select(Tab.Downloads) })
                             Tab.Categories -> Box(Modifier.padding(start = TvPageInset)) { TvCategories(onOpenDest = open) }
-                            Tab.Downloads -> Box(Modifier.padding(start = TvPageInset, top = Tokens.Space.tvSafeV)) { DownloadsScreen(isTv = true, onAdd = {}, onOpenDest = open) }
+                            Tab.Downloads -> Box(Modifier.padding(start = TvPageInset, top = Tokens.Space.tvSafeV)) { DownloadsScreen(isTv = true, onAdd = {}, onOpenDest = open, onFindSomething = { nav.select(Tab.Search) }) }
                             Tab.Settings -> Box(Modifier.padding(start = TvPageInset)) { com.kirtanya.reel.ui.settings.SettingsScreen(isTv = true) }
                         }
                     }
@@ -215,7 +227,7 @@ fun TvApp(
                 selected = nav.tab,
                 onSelect = { tab -> nav.select(tab) },
                 settingsFocus = settingsFocus, contentFocus = contentFocus,
-                modifier = Modifier.align(Alignment.CenterStart),
+                modifier = Modifier.align(Alignment.CenterStart).onFocusChanged { railFocused = it.hasFocus },
             )
         }
         com.kirtanya.reel.ui.common.UndoSnackbarHost(
@@ -244,12 +256,10 @@ internal fun TvExitDialog(onExit: () -> Unit, onDismiss: () -> Unit) {
             if (runCatching { exitFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
         }
     }
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Tokens.Colors.surface1,
-        title = { Text("Exit One Stream?", style = Tokens.Type.heading, color = Tokens.Colors.text) },
-        confirmButton = { ReelButton("Exit", onExit, Modifier.focusRequester(exitFocus), kind = ButtonKind.Primary) },
-        dismissButton = { ReelButton("Cancel", onDismiss, kind = ButtonKind.Ghost) },
+    com.kirtanya.reel.ui.common.ConfirmDialog(
+        "Exit One Stream?", null, onDismiss,
+        confirm = { ReelButton("Exit", onExit, Modifier.focusRequester(exitFocus), kind = ButtonKind.Primary) },
+        dismiss = { ReelButton("Cancel", onDismiss, kind = ButtonKind.Ghost) },
     )
 }
 
@@ -296,15 +306,31 @@ internal fun TvRail(
             .padding(start = 12.dp),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.m),
     ) {
+        // Landing on an icon switches to its page (after a short rest, so ▲ / ▼ across the rail doesn't build every page
+        // on the way on the 32-bit TV); focus stays on the rail. OK on the page already shown goes into it.
+        var landed by remember { mutableStateOf<Tab?>(null) }
+        androidx.compose.runtime.LaunchedEffect(landed) {
+            val tab = landed ?: return@LaunchedEffect
+            kotlinx.coroutines.delay(RAIL_SETTLE_MS)
+            if (tab != selected) onSelect(tab)
+        }
         items.forEach { (tab, icon) ->
-            RailItem(icon, tab.label, selected = tab == selected, Modifier.focusRequester(requesters.getValue(tab))) { onSelect(tab) }
+            RailItem(
+                icon, tab.label, selected = tab == selected, Modifier.focusRequester(requesters.getValue(tab)),
+                onFocus = { landed = tab },
+            ) {
+                if (tab == selected) contentFocus?.let { c -> runCatching { c.requestFocus() } } else { landed = null; onSelect(tab) }
+            }
         }
     }
 }
 
+/** How long focus rests on a rail icon before its page opens (the same settle as Settings' list). */
+private const val RAIL_SETTLE_MS = 220L
+
 /** One rail entry: the selected marker on the left, the icon (it takes focus and the ring) and its name under it. */
 @Composable
-private fun RailItem(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun RailItem(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, selected: Boolean, modifier: Modifier, onFocus: () -> Unit, onClick: () -> Unit) {
     // Read here only: four small composables redraw on a focus move, nothing else.
     var focused by remember { mutableStateOf(false) }
     val tint = if (selected || focused) Tokens.Colors.text else Tokens.Colors.textSecondary
@@ -320,7 +346,7 @@ private fun RailItem(icon: androidx.compose.ui.graphics.vector.ImageVector, labe
                 modifier
                     .size(Tokens.Size.iconButton)
                     .onFocusChanged { focused = it.isFocused }
-                    .focusCard(shape = CircleShape, onClick = onClick),
+                    .focusCard(shape = CircleShape, onFocus = onFocus, onClick = onClick),
                 contentAlignment = Alignment.Center,
             ) {
                 // The label below names it; the icon itself stays silent so a reader doesn't say it twice.
@@ -333,14 +359,17 @@ private fun RailItem(icon: androidx.compose.ui.graphics.vector.ImageVector, labe
 
 /**
  * A text tab (a title's seasons, Search's All / Films / Shows, "See all"): text only, an optional icon; selected =
- * white with a short underline, the rest grey; focus = the ring.
+ * white with a short underline, the rest grey; focus = the ring, and focus selects it (◄ / ► alone switches what is shown).
  */
 @Composable
-internal fun TvTab(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector?, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun TvTab(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector?, selected: Boolean, modifier: Modifier = Modifier, onFocus: (() -> Unit)? = null, onClick: () -> Unit) {
     val shape = RoundedCornerShape(Tokens.Radius.pill)
     val fg = if (selected) Tokens.Colors.text else Tokens.Colors.textSecondary
+    // Every tab selects as focus reaches it (the user, 2026-11-29: no focus-then-OK anywhere); [onFocus] replaces that
+    // for a tab that needs to know how it was selected. Read through state: the focus callback outlives a recomposition.
+    val select = androidx.compose.runtime.rememberUpdatedState(if (selected) null else onClick)
     Box(
-        modifier.focusCard(shape = shape, onClick = onClick).height(36.dp).padding(horizontal = Tokens.Space.m),
+        modifier.focusCard(shape = shape, onFocus = onFocus ?: { select.value?.invoke(); Unit }, onClick = onClick).height(36.dp).padding(horizontal = Tokens.Space.m),
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {

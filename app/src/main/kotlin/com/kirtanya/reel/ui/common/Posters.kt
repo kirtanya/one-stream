@@ -178,7 +178,7 @@ fun PosterRow(
     optionsFor?.let { PosterOptions(it, onOpen = { onOpen(it) }, onDismiss = { optionsFor = null }) }
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
         RowHeader(title, sidePadding)
-        FixedFocusRow(sidePadding) {
+        FixedFocusRow(sidePadding, listState) {
             LazyRow(
                 // TV: up/down between rows comes back to the card last focused in this row.
                 modifier = Modifier.focusRestorer(),
@@ -187,7 +187,7 @@ fun PosterRow(
                 horizontalArrangement = Arrangement.spacedBy(rowGap),
             ) {
                 itemsIndexed(items, key = { _, it -> it.ref.toString() }, contentType = { _, _ -> "poster" }) { i, item ->
-                    val m = (if (i == 0 && firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier).rowStart(i == 0)
+                    val m = (if (i == 0 && firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier).rowItem(i)
                     PosterCardBody(
                         item, posterWidth, onClick = { onOpen(item) }, onLongClick = { optionsFor = item }, modifier = m, showText = showText,
                         onFocus = onFocus?.let { { it(item) } }, badge = badges, outset = tv,

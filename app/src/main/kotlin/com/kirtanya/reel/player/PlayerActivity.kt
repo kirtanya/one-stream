@@ -2676,18 +2676,18 @@ class PlayerActivity : ComponentActivity(), com.kirtanya.reel.report.ReportCente
             forPlayback(context, playback).putExtra(EXTRA_EXPECTED_MS, expectedMs)
                 .putExtra(EXTRA_ALTERNATIVES, json.encodeToString(kotlinx.serialization.builtins.ListSerializer(Source.serializer()), alternatives))
 
-        fun forTorrent(context: Context, infoHash: String, title: String? = null, fileIndex: Int? = null): Intent =
-            forPlayback(context, Playback.forTorrentFile(infoHash, fileIndex, title ?: infoHash.take(8)))
+        fun forTorrent(context: Context, infoHash: String, title: String? = null, fileIndex: Int? = null, startAtMs: Long? = null): Intent =
+            forPlayback(context, Playback.forTorrentFile(infoHash, fileIndex, title ?: infoHash.take(8)), startAtMs)
 
         /**
          * A finished direct download: plays its file from the USB disk or the TV (split pieces read as one stream). No TMDB
          * info is stored with the file, so it is matched by name like a torrent opened from Downloads (core/artmatch).
          */
-        fun forHttpDownload(context: Context, d: com.kirtanya.reel.core.httpdl.HttpDownload): Intent {
+        fun forHttpDownload(context: Context, d: com.kirtanya.reel.core.httpdl.HttpDownload, startAtMs: Long? = null): Intent {
             val url = com.kirtanya.reel.core.httpdl.HomeFileRef.format(d.id, d.fileName)
             val source = Source(SourceKind.DIRECT, d.name, "Downloaded", QualityParser.parse(d.name), url = url, filename = d.fileName, sizeBytes = d.totalBytes.takeIf { it > 0 })
             val key = "file:${d.key}:-"
-            return forPlayback(context, Playback(key = key, titleKey = key, title = d.name, source = source))
+            return forPlayback(context, Playback(key = key, titleKey = key, title = d.name, source = source), startAtMs)
         }
 
         fun forUrl(context: Context, url: String, title: String? = null, headers: Map<String, String> = emptyMap()): Intent {

@@ -109,7 +109,7 @@ private fun WatchCapSection() {
         Text("Limit other downloads to", style = Tokens.Type.label, color = Tokens.Colors.text)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
             WatchCap.entries.forEach { c ->
-                ReelButton(capLabel(c), { store.update { it.copy(watchCap = c) } }, kind = if (rules.watchCap == c) ButtonKind.Primary else ButtonKind.Ghost)
+                ReelButton(capLabel(c), { store.update { it.copy(watchCap = c) } }, kind = if (rules.watchCap == c) ButtonKind.Selected else ButtonKind.Ghost)
             }
         }
     }

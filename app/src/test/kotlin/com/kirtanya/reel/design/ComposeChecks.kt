@@ -66,10 +66,37 @@ internal class ComposeChecks(private val compose: ComposeContentTestRule, privat
         val roots = compose.onAllNodes(isRoot(), useUnmergedTree = true)
         val nodes = roots.fetchSemanticsNodes()
         val i = nodes.lastIndex
+        // A full-screen window over the page (the TV options panel): Robolectric's captureToImage of that window's root
+        // comes back black with only its drawBehind (the scrim and ring), so text read 1:1 and focus changed nothing.
+        // Roborazzi's screen capture draws every window as the renders show them; same size, same coordinates.
+        // (The dialog's root can come out a pixel taller than the screen, so "full-screen" allows 2 px.)
+        val full = nodes.size > 1 && kotlin.math.abs(nodes[i].size.width - nodes[0].size.width) <= 2 && kotlin.math.abs(nodes[i].size.height - nodes[0].size.height) <= 2
+        if (full) screenPixels()?.let { (px, w, h) -> return Shot(nodes[i], px, w, h) }
         val image = roots[i].captureToImage()
         val px = IntArray(image.width * image.height)
         image.readPixels(px)
         return Shot(nodes[i], px, image.width, image.height)
+    }
+
+    private fun screenPixels(): Triple<IntArray, Int, Int>? {
+        val file = java.io.File.createTempFile("design-screen", ".png")
+        try {
+            com.github.takahirom.roborazzi.captureScreenRoboImage(
+                file,
+                com.github.takahirom.roborazzi.RoborazziOptions(
+                    taskType = com.github.takahirom.roborazzi.RoborazziTaskType.Record,
+                    recordOptions = com.github.takahirom.roborazzi.RoborazziOptions.RecordOptions(resizeScale = 1.0),
+                ),
+            )
+            val img = javax.imageio.ImageIO.read(file) ?: return null
+            val px = IntArray(img.width * img.height)
+            img.getRGB(0, 0, img.width, img.height, px, 0, img.width)
+            return Triple(px, img.width, img.height)
+        } catch (e: Exception) {
+            return null
+        } finally {
+            file.delete()
+        }
     }
 
     // ─── Rule 1: touch areas ────────────────────────────────────────────────────────────────

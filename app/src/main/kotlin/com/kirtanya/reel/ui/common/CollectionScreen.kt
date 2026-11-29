@@ -56,6 +56,7 @@ import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Close
 import com.kirtanya.reel.ui.theme.Tokens
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /**
  * A grid of titles: "See all" for a Home row, everything on one streaming service, or a genre
@@ -204,6 +205,7 @@ private fun TitleGrid(
     val first = items.firstOrNull()
     if (isTv && first != null) RequestFocusOnce(firstFocus, key = first.ref)
     val grid = rememberLazyGridState()
+    val topScope = androidx.compose.runtime.rememberCoroutineScope()
     if (onNearEnd != null) {
         val nearEnd by remember { derivedStateOf { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= grid.layoutInfo.totalItemsCount - 8 } }
         LaunchedEffect(nearEnd, items.size) { if (nearEnd) onNearEnd() }
@@ -249,7 +251,10 @@ private fun TitleGrid(
                     }
                 }
             }
-            posterCells(items, firstFocus, onOpen, showText = !isTv, onFocusItem = if (isTv) { t -> focused.value = t } else null)
+            posterCells(
+                items, firstFocus, onOpen, showText = !isTv, onFocusItem = if (isTv) { t -> focused.value = t } else null,
+                onTopRow = { if (grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > 0) topScope.launch { grid.animateScrollToItem(0) } }, columns = 7,
+            )
             item(span = { GridItemSpan(maxLineSpan) }, key = "footer", contentType = "footer") {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     if (items.isEmpty() && allItems.isNotEmpty()) {
@@ -294,9 +299,9 @@ private fun FilterChips(
     fun <T : Enum<T>> next(v: T, all: List<T>) = all[(all.indexOf(v) + 1) % all.size]
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
         androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
-            item { ReelButton(filter.sort.label, { onSort(next(filter.sort, TitleSort.entries)) }, kind = if (filter.sort != TitleSort.Popular) ButtonKind.Primary else ButtonKind.Ghost, icon = Icons.AutoMirrored.Rounded.Sort) }
-            item { ReelButton(filter.rating.label, { onRating(next(filter.rating, MinRating.entries)) }, kind = if (filter.rating != MinRating.Any) ButtonKind.Primary else ButtonKind.Ghost) }
-            item { ReelButton(filter.era.label, { onEra(next(filter.era, Era.entries)) }, kind = if (filter.era != Era.Any) ButtonKind.Primary else ButtonKind.Ghost) }
+            item { ReelButton(filter.sort.label, { onSort(next(filter.sort, TitleSort.entries)) }, kind = if (filter.sort != TitleSort.Popular) ButtonKind.Selected else ButtonKind.Ghost, icon = Icons.AutoMirrored.Rounded.Sort) }
+            item { ReelButton(filter.rating.label, { onRating(next(filter.rating, MinRating.entries)) }, kind = if (filter.rating != MinRating.Any) ButtonKind.Selected else ButtonKind.Ghost) }
+            item { ReelButton(filter.era.label, { onEra(next(filter.era, Era.entries)) }, kind = if (filter.era != Era.Any) ButtonKind.Selected else ButtonKind.Ghost) }
             if (!filter.isDefault) item { ReelButton("Clear", onClear, kind = ButtonKind.Ghost, icon = Icons.Rounded.Close) }
         }
         if (!filter.isDefault) Text("Showing $shown of $of loaded", style = Tokens.Type.caption, color = Tokens.Colors.textTertiary)
@@ -309,11 +314,14 @@ private fun LazyGridScope.posterCells(
     onOpen: (TitleSummary) -> Unit,
     showText: Boolean,
     onFocusItem: ((TitleSummary) -> Unit)?,
+    /** TV: the top row took focus (scroll right up so the heading and chips show). */
+    onTopRow: (() -> Unit)? = null,
+    columns: Int = 0,
 ) {
     itemsIndexed(items, key = { _, it -> it.ref.toString() }, contentType = { _, _ -> "poster" }) { i, item ->
         PosterCard(
             item, width = null, onClick = { onOpen(item) }, modifier = if (i == 0) Modifier.focusRequester(firstFocus) else Modifier,
-            showText = showText, onFocus = onFocusItem?.let { f -> { f(item) } },
+            showText = showText, onFocus = onFocusItem?.let { f -> { f(item); if (i < columns) onTopRow?.invoke() } },
         )
     }
 }

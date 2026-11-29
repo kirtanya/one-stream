@@ -115,6 +115,9 @@ open class ScreenRenders(protected val variant: Variant) {
      */
     protected open fun behaviour() = Unit
 
+    /** Subclasses that only look at TV screens (the D-pad walk): phone renders are skipped before they compose. */
+    protected open val tvOnly get() = false
+
     @OptIn(ExperimentalRoborazziApi::class)
     private fun render(
         name: String,
@@ -147,9 +150,12 @@ open class ScreenRenders(protected val variant: Variant) {
         keyDown: Int = 0,
         /** TV: then press the remote's OK this many times (opens a panel, expands a list). */
         keyOk: Int = 0,
+        /** TV: real remote keys sent in this order after everything above, before [keyOk] (screens that read the key). */
+        keys: List<androidx.compose.ui.input.key.Key> = emptyList(),
         content: @Composable () -> Unit,
     ) {
         if (tv) assumeTrue("TV renders run once", variant == DEFAULT)
+        assumeTrue("TV screens only", tv || !tvOnly)
         AccentState.chooseTheme(if (tv || variant.dark) ThemeMode.Dark else ThemeMode.Light)
         SingletonImageLoader.setUnsafe { context -> ImageLoader.Builder(context).components { add(FakeArt) }.build() }
         Fake.clearHistory(app)
@@ -220,6 +226,11 @@ open class ScreenRenders(protected val variant: Variant) {
         repeat(back) {
             compose.runOnUiThread { backDispatcher?.onBackPressed() }
             settle(700)
+        }
+        keys.forEach { k ->
+            @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+            compose.onAllNodes(androidx.compose.ui.test.isRoot())[0].performKeyInput { pressKey(k) }
+            settle(500)
         }
         repeat(keyOk) {
             @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
@@ -647,7 +658,14 @@ open class ScreenRenders(protected val variant: Variant) {
     @Test @Config(qualifiers = TV) fun tvTitleRotten() = render("title-rotten", tv = true, data = manySources, content = tvApp { open(Dest.Title(Fake.rotten)) })
     /** One ↓ past the list: the quiet actions row under the page (Trailer, My list, Mark watched). */
     @Test @Config(qualifiers = TV) fun tvTitleBelow() = render("title-below", tv = true, data = manySources, focusDown = 6, content = tvApp { open(Dest.Title(Fake.film)) })
-    @Test @Config(qualifiers = TV) fun tvTitleCastFocused() = render("title-cast-focused", tv = true, data = manySources, focusDown = 7, focusRight = 1, content = tvApp { open(Dest.Title(Fake.film)) })
+    /** ◄ from the first source (All tab) goes to the actions, ↓ to the cast cards. */
+    @Test @Config(qualifiers = TV) fun tvTitleCastFocused() = render("title-cast-focused", tv = true, data = manySources, keys = listOf(androidx.compose.ui.input.key.Key.DirectionLeft, androidx.compose.ui.input.key.Key.DirectionDown), content = tvApp { open(Dest.Title(Fake.film)) })
+    /** ► on a source: the next source tab (Comet), focus on its first row. */
+    @Test @Config(qualifiers = TV) fun tvTitleSourceTab() = render("title-source-tab", tv = true, data = manySources, keys = listOf(androidx.compose.ui.input.key.Key.DirectionRight), content = tvApp { open(Dest.Title(Fake.film)) })
+    // ↑ from a source enters the tabs at the selected one (All), not the nearest (which would select itself).
+    @Test @Config(qualifiers = TV) fun tvTitleSourceUp() = render("title-source-up", tv = true, data = manySources, keys = listOf(androidx.compose.ui.input.key.Key.DirectionUp), content = tvApp { open(Dest.Title(Fake.film)) })
+    /** ↑ to the filters, ◄ to the language button, OK: the audio language list. */
+    @Test @Config(qualifiers = TV) fun tvTitleLanguageMenu() = render("title-language-menu", tv = true, windows = true, data = manySources, keys = listOf(androidx.compose.ui.input.key.Key.DirectionUp, androidx.compose.ui.input.key.Key.DirectionLeft), keyOk = 1, content = tvApp { open(Dest.Title(Fake.film)) })
     /** Back up from the rows below: the page glides back to the top. */
     @Test @Config(qualifiers = TV) fun tvTitleBackUp() = render("title-back-up", tv = true, data = manySources, focusDown = 7, focusUp = 7, content = tvApp { open(Dest.Title(Fake.film)) })
     /** The show with history: season 2 opens with the up-next episode (E6) in view and focused. */
@@ -703,17 +721,25 @@ open class ScreenRenders(protected val variant: Variant) {
     @Test @Config(qualifiers = TV) fun tvChartLoading() = render("chart-loading", tv = true, catalog = FakeCatalog(Answer.Loading), content = tvApp { open(Dest.Chart(com.kirtanya.reel.core.browse.TopCharts.ALL[0])) })
     @Test @Config(qualifiers = TV) fun tvChartError() = render("chart-error", tv = true, catalog = FakeCatalog(Answer.Fail), content = tvApp { open(Dest.Chart(com.kirtanya.reel.core.browse.TopCharts.ALL[2])) })
     @Test @Config(qualifiers = TV) fun tvChartEmpty() = render("chart-empty", tv = true, catalog = FakeCatalog(Answer.Empty), content = tvApp { open(Dest.Chart(com.kirtanya.reel.core.browse.TopCharts.ALL[1])) })
+    @Test @Config(qualifiers = TV) fun tvDownloadEpisodes() = render("download-episodes", tv = true, history = true, content = tvApp { open(Dest.DownloadEpisodes(Fake.show)) })
     @Test @Config(qualifiers = TV) fun tvPerson() = render("person", tv = true, content = tvApp { open(Dest.Person(1, "Timothée Chalamet")) })
-    @Test @Config(qualifiers = TV) fun tvDownloads() = render("downloads", tv = true, data = RenderData(torrents = Fake.torrents, storage = 3_400_000_000L to 9_800_000_000L, origins = Fake.origins, downloadArt = Fake.downloadArt), content = tvApp { select(Tab.Downloads) })
-    /** Focus on a row (it lights up), then ↓ twice (row to row), then → (the next button in the same row). */
-    @Test @Config(qualifiers = TV) fun tvDownloadsFocus() = render("downloads-focus", tv = true, focusRight = 2, keyDown = 2, data = RenderData(torrents = Fake.torrents, storage = 3_400_000_000L to 9_800_000_000L, origins = Fake.origins, downloadArt = Fake.downloadArt), content = tvApp { select(Tab.Downloads) })
-    @Test @Config(qualifiers = TV) fun tvDownloadsFocusDown() = render("downloads-focus-down", tv = true, focusRight = 2, keyDown = 4, thenRight = 1, data = RenderData(torrents = Fake.torrents, storage = 3_400_000_000L to 9_800_000_000L, origins = Fake.origins, downloadArt = Fake.downloadArt), content = tvApp { select(Tab.Downloads) })
-    @Test @Config(qualifiers = TV) fun tvDownloadsCache() = render("downloads-cache", tv = true, data = RenderData(torrents = Fake.torrents.takeLast(3), storage = 3_400_000_000L to 9_800_000_000L, origins = Fake.origins, downloadArt = Fake.downloadArt), content = tvApp { select(Tab.Downloads) })
-    @Test @Config(qualifiers = TV) fun tvDownloadsMore() = render("downloads-more", tv = true, windows = true) { com.kirtanya.reel.ui.MoreDialog(Fake.torrents[0], canChangeSource = true, {}, {}, {}, onGoToTitle = {}) }
     @Test @Config(qualifiers = TV) fun tvContinueOptions() = render("continue-options", tv = true, history = true, windows = true) { TvScene { ContinueOptionsScene(show = false) } }
     @Test @Config(qualifiers = TV) fun tvPosterOptions() = render("poster-options", tv = true, windows = true) { TvScene { PosterOptionsScene() } }
     @Test @Config(qualifiers = TV) fun tvEpisodeOptions() = render("episode-options", tv = true, history = true, windows = true) { TvScene { EpisodeOptionsScene() } }
     @Test @Config(qualifiers = TV) fun tvContinueUndo() = render("continue-undo", tv = true, history = true) { UndoScene { tvApp()() } }
+    private val tvDownloadData get() = RenderData(
+        torrents = Fake.tvTorrents, storage = 3_400_000_000L to 9_800_000_000L, origins = Fake.tvOrigins, downloadArt = Fake.downloadArt, lineMbps = 38.0,
+    )
+    /** Both columns: storage and Pause all on top left; downloading rows left, finished and streamed rows right; shows split per column. */
+    @Test @Config(qualifiers = TV) fun tvDownloads() = render("downloads", tv = true, data = tvDownloadData, content = tvApp { select(Tab.Downloads) })
+    /** ↓ moves from Pause all to the first row; ← walks back along its buttons (the row lights up behind the focused one). */
+    @Test @Config(qualifiers = TV) fun tvDownloadsFocus() = render("downloads-focus", tv = true, keys = listOf(androidx.compose.ui.input.key.Key.DirectionDown, androidx.compose.ui.input.key.Key.DirectionLeft, androidx.compose.ui.input.key.Key.DirectionLeft), data = tvDownloadData, content = tvApp { select(Tab.Downloads) })
+    /** A show's group open (Show episodes pressed in the right column; the open state is shared, so the left column's copy opens too): season headers, indented episodes with smaller pictures. */
+    @Test @Config(qualifiers = TV) fun tvDownloadsGroupOpen() = render("downloads-group-open", tv = true, keys = listOf(androidx.compose.ui.input.key.Key.DirectionRight), keyOk = 1, data = tvDownloadData, content = tvApp { select(Tab.Downloads) })
+    /** Only finished and streamed titles: the left column is empty with its Find something button; Resume all is not shown. */
+    @Test @Config(qualifiers = TV) fun tvDownloadsCache() = render("downloads-cache", tv = true, data = RenderData(torrents = Fake.torrents.takeLast(3), storage = 3_400_000_000L to 9_800_000_000L, origins = Fake.origins, downloadArt = Fake.downloadArt), content = tvApp { select(Tab.Downloads) })
+    /** More on a downloading row: the shared options panel (Change source, Go to title). */
+    @Test @Config(qualifiers = TV) fun tvDownloadsMore() = render("downloads-more", tv = true, keys = listOf(androidx.compose.ui.input.key.Key.DirectionDown, androidx.compose.ui.input.key.Key.DirectionRight), keyOk = 1, data = tvDownloadData, content = tvApp { select(Tab.Downloads) })
     @Test @Config(qualifiers = TV) fun tvDownloadsEmpty() = render("downloads-empty", tv = true, data = RenderData(torrents = emptyList(), storage = 0L to 9_800_000_000L), content = tvApp { select(Tab.Downloads) })
     @Test @Config(qualifiers = TV) fun tvSettings() = render("settings", tv = true, content = tvApp { select(Tab.Settings) })
     @Test @Config(qualifiers = TV) fun tvSettingsHomeLayout() = render("settings-homelayout", tv = true) { TvSettingsOver(SettingsPage.HomeLayout) }

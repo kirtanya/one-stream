@@ -22,6 +22,9 @@ enum class TvCardShape(val label: String) { Landscape("Landscape"), Portrait("Po
 enum class TvCardSize(val label: String) { Small("Small"), Medium("Medium"), Large("Large") }
 
 /** Where the TV app opens. */
+/** TV home: one big card per title stacked in shelves (TvStackHome, the default: the user's choice) or rows of cards. */
+enum class TvHomeStyle(val label: String) { Stack("Card stack"), Rows("Rows") }
+
 enum class TvStart(val label: String) { Home("Home"), Search("Search"), Downloads("Downloads") }
 
 /**
@@ -50,6 +53,7 @@ object HomeLayout {
         private set
     /** TV only; the phone keeps [posterStyle] and [density]. Default: small landscape cards, so more titles show per row. */
     var tvCardShape by mutableStateOf(TvCardShape.Landscape)
+    var tvHomeStyle by mutableStateOf(TvHomeStyle.Stack)
         private set
     var tvCardSize by mutableStateOf(TvCardSize.Small)
         private set
@@ -72,6 +76,7 @@ object HomeLayout {
         posterStyle = p.getString("posterStyle", null)?.let { n -> PosterStyle.entries.firstOrNull { it.name == n } } ?: PosterStyle.Posters
         density = p.getString("density", null)?.let { n -> Density.entries.firstOrNull { it.name == n } } ?: Density.Roomy
         tvCardShape = p.getString("tvCardShape", null)?.let { n -> TvCardShape.entries.firstOrNull { it.name == n } } ?: TvCardShape.Landscape
+        tvHomeStyle = p.getString("tvHomeStyle", null)?.let { n -> TvHomeStyle.entries.firstOrNull { it.name == n } } ?: TvHomeStyle.Stack
         tvCardSize = p.getString("tvCardSize", null)?.let { n -> TvCardSize.entries.firstOrNull { it.name == n } } ?: TvCardSize.Small
         tvStart = p.getString("tvStart", null)?.let { n -> TvStart.entries.firstOrNull { it.name == n } } ?: TvStart.Home
         screensaverMin = p.getInt("screensaver", 5)
@@ -110,6 +115,7 @@ object HomeLayout {
     fun chooseHeroAutoAdvance(v: Boolean) { heroAutoAdvance = v; prefs?.edit()?.putBoolean("heroAuto", v)?.apply() }
     fun choosePosterStyle(v: PosterStyle) { posterStyle = v; prefs?.edit()?.putString("posterStyle", v.name)?.apply() }
     fun chooseDensity(v: Density) { density = v; prefs?.edit()?.putString("density", v.name)?.apply() }
+    fun chooseTvHomeStyle(v: TvHomeStyle) { tvHomeStyle = v; prefs?.edit()?.putString("tvHomeStyle", v.name)?.apply() }
     fun chooseTvCardShape(v: TvCardShape) { tvCardShape = v; prefs?.edit()?.putString("tvCardShape", v.name)?.apply() }
     fun chooseTvCardSize(v: TvCardSize) { tvCardSize = v; prefs?.edit()?.putString("tvCardSize", v.name)?.apply() }
     fun chooseTvStart(v: TvStart) { tvStart = v; prefs?.edit()?.putString("tvStart", v.name)?.apply() }
@@ -118,9 +124,9 @@ object HomeLayout {
     fun reset() {
         order = RowIds.DEFAULT; hidden = emptySet(); hero = HeroSource.Trending; heroAutoAdvance = true
         posterStyle = PosterStyle.Posters; density = Density.Roomy
-        tvCardShape = TvCardShape.Landscape; tvCardSize = TvCardSize.Small
+        tvCardShape = TvCardShape.Landscape; tvCardSize = TvCardSize.Small; tvHomeStyle = TvHomeStyle.Stack
         prefs?.edit()?.remove("order")?.remove("hidden")?.remove("hero")?.remove("heroAuto")?.remove("posterStyle")?.remove("density")
-            ?.remove("tvCardShape")?.remove("tvCardSize")?.apply()
+            ?.remove("tvCardShape")?.remove("tvCardSize")?.remove("tvHomeStyle")?.apply()
     }
 }
 

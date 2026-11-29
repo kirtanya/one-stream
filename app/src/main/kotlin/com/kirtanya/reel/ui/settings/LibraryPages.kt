@@ -42,9 +42,10 @@ import com.kirtanya.reel.ui.theme.Tokens
 
 // ─── History ───────────────────────────────────────────────────────────────────────────────
 
-internal fun historySummary(app: ReelApp): String {
+internal fun historySummary(app: ReelApp, hidden: Int): String {
     val n = app.history.entries.value.size
-    return if (n == 0) "Nothing watched yet" else "${com.kirtanya.reel.ui.plural(n, "film or episode", "films and episodes")} · Not interested"
+    val watched = if (n == 0) "Nothing watched yet" else com.kirtanya.reel.ui.plural(n, "film or episode", "films and episodes")
+    return if (hidden == 0) watched else "$watched · $hidden not interested"
 }
 
 /** Settings → History: what you watched by day (delete a row or everything), and titles you hid. */
@@ -69,13 +70,10 @@ private fun HistoryList() {
         if (days.isNotEmpty()) ReelButton("Clear history", { confirmClear = true }, kind = ButtonKind.Ghost, icon = Icons.Rounded.Delete)
     }
     if (confirmClear) {
-        AlertDialog(
-            onDismissRequest = { confirmClear = false },
-            containerColor = Tokens.Colors.surface1,
-            title = { Text("Clear your watch history?", style = Tokens.Type.heading, color = Tokens.Colors.text) },
-            text = { Text("Continue watching empties too. Watched ticks stay.", style = Tokens.Type.body, color = Tokens.Colors.textSecondary) },
-            confirmButton = { ReelButton("Clear", { app.history.clear(); confirmClear = false }, kind = ButtonKind.Primary, icon = Icons.Rounded.Delete) },
-            dismissButton = { ReelButton("Keep it", { confirmClear = false }, kind = ButtonKind.Ghost) },
+        com.kirtanya.reel.ui.common.ConfirmDialog(
+            "Clear your watch history?", "Continue watching empties too. Watched ticks stay.", { confirmClear = false },
+            confirm = { ReelButton("Clear", { app.history.clear(); confirmClear = false }, kind = ButtonKind.Primary, icon = Icons.Rounded.Delete) },
+            dismiss = { ReelButton("Keep it", { confirmClear = false }, kind = ButtonKind.Ghost) },
         )
     }
 }
@@ -130,7 +128,7 @@ internal fun LazyListScope.sourcePrefsItems(isTv: Boolean) {
         Section("Quality", note = if (isTv) "Bigger files than the TV can hold are left out anyway." else "Sharper sources still show, just lower in the list.") {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
                 SourcePrefs.CAPS.forEach { (res, label) ->
-                    ReelButton(label, { app.sourcePrefs.update { it.copy(maxResolution = res) } }, kind = if (prefs.maxResolution == res) ButtonKind.Primary else ButtonKind.Ghost)
+                    ReelButton(label, { app.sourcePrefs.update { it.copy(maxResolution = res) } }, kind = if (prefs.maxResolution == res) ButtonKind.Selected else ButtonKind.Ghost)
                 }
             }
             ToggleRow("Never show CAM copies", "Leaves out recordings made in a cinema.", prefs.neverCam) {
@@ -175,7 +173,7 @@ internal fun LazyListScope.autoDownloadItems(isTv: Boolean) {
         Section("When I add to My list", note = s.onAddToList.note + " A series downloads one episode, not the whole show.") {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
                 com.kirtanya.reel.core.library.OnAddToList.entries.forEach { c ->
-                    ReelButton(c.label, { app.autoDownloader.update { it.copy(onAddToList = c) } }, kind = if (s.onAddToList == c) ButtonKind.Primary else ButtonKind.Ghost)
+                    ReelButton(c.label, { app.autoDownloader.update { it.copy(onAddToList = c) } }, kind = if (s.onAddToList == c) ButtonKind.Selected else ButtonKind.Ghost)
                 }
             }
         }
@@ -193,7 +191,7 @@ internal fun LazyListScope.autoDownloadItems(isTv: Boolean) {
                 Text("Keep ready", style = Tokens.Type.label, color = Tokens.Colors.text)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
                     com.kirtanya.reel.core.library.AutoDownloadSettings.KEEP_CHOICES.forEach { n ->
-                        ReelButton(com.kirtanya.reel.ui.plural(n, "episode"), { app.autoDownloader.update { it.copy(keepNext = n) } }, kind = if (s.keepNext == n) ButtonKind.Primary else ButtonKind.Ghost)
+                        ReelButton(com.kirtanya.reel.ui.plural(n, "episode"), { app.autoDownloader.update { it.copy(keepNext = n) } }, kind = if (s.keepNext == n) ButtonKind.Selected else ButtonKind.Ghost)
                     }
                 }
                 last?.let { Text("Last check: $it", style = Tokens.Type.caption, color = Tokens.Colors.textTertiary, maxLines = 2, overflow = TextOverflow.Ellipsis) }
@@ -208,13 +206,13 @@ internal fun LazyListScope.autoDownloadItems(isTv: Boolean) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
                 com.kirtanya.reel.core.library.AutoDownloadSettings.DELETE_CHOICES.forEach { d ->
                     val label = when (d) { null -> "Never"; 1 -> "After a day"; else -> "After $d days" }
-                    ReelButton(label, { app.autoDownloader.update { it.copy(deleteWatchedAfterDays = d) } }, kind = if (s.deleteWatchedAfterDays == d) ButtonKind.Primary else ButtonKind.Ghost)
+                    ReelButton(label, { app.autoDownloader.update { it.copy(deleteWatchedAfterDays = d) } }, kind = if (s.deleteWatchedAfterDays == d) ButtonKind.Selected else ButtonKind.Ghost)
                 }
             }
             Text("Space for titles you haven't kept", style = Tokens.Type.label, color = Tokens.Colors.text)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
                 com.kirtanya.reel.core.library.AutoDownloadSettings.CACHE_CHOICES.forEach { g ->
-                    ReelButton(if (g == null) "Automatic" else "$g GB", { app.autoDownloader.update { it.copy(cacheLimitGb = g) } }, kind = if (s.cacheLimitGb == g) ButtonKind.Primary else ButtonKind.Ghost)
+                    ReelButton(if (g == null) "Automatic" else "$g GB", { app.autoDownloader.update { it.copy(cacheLimitGb = g) } }, kind = if (s.cacheLimitGb == g) ButtonKind.Selected else ButtonKind.Ghost)
                 }
             }
         }

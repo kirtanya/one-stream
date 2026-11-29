@@ -7,14 +7,16 @@ import com.kirtanya.reel.core.sources.SourceSearch
 import com.kirtanya.reel.core.sources.StartSpeed
 
 /**
- * One source on the TV title page / source panel. [title] "1080p · 4.2 GB · HDR", [detail] "Torrentio · 142 seeders · Hindi".
+ * One source on the TV title page / source panel. [title] "1080p · 4.2 GB · HDR", [detail] "Torrentio · 142 seeders", [langs] "Hindi".
  * [speed] is the Quick start verdict (the row shows "Fast start" / "May buffer" for FAST / SLOW and FAILED).
  */
 data class TitleSourceRow(
     val source: Source, val title: String, val detail: String, val resume: String?, val tooBig: Boolean,
     val speed: StartSpeed = StartSpeed.UNKNOWN,
-    /** The release names Hindi: the row carries a "Hindi" tag, and [detail] leaves the word out. */
+    /** The release names Hindi: the languages caption is drawn in the accent colour. */
     val hindi: Boolean = false,
+    /** "Hindi, English": shown as its own caption ahead of [detail] (which then leaves the languages out); null when none named. */
+    val langs: String? = null,
 ) {
     val key: String get() = source.key
 }
@@ -90,10 +92,10 @@ object TitleSources {
             val provider = com.kirtanya.reel.core.sources.SourceFacts.providerLabel(s.provider)
             return TitleSourceRow(s, "Streaming service", listOf(provider, "Opens in its app").joinToString(" · "), null, tooBig = false)
         }
-        // The tag says "Hindi"; the detail line then only lists the other languages.
+        // The languages get their own caption (the page filters by language, so they lead); the detail leaves them out.
         val hindi = com.kirtanya.reel.core.sources.SourceBrowser.HINDI in com.kirtanya.reel.core.sources.SourceFacts.languages(s)
-        val r = PlayerSources.row(s, current = false, omitLanguage = com.kirtanya.reel.core.sources.SourceBrowser.HINDI.takeIf { hindi })
-        return TitleSourceRow(s, r.title, r.detail, resume, tooBig = !fits, speed = speed, hindi = hindi)
+        val r = PlayerSources.row(s, current = false, withLanguages = false)
+        return TitleSourceRow(s, r.title, r.detail, resume, tooBig = !fits, speed = speed, hindi = hindi, langs = PlayerSources.languagesCaption(s))
     }
 
     /** "Resume 42:10", "Resume 1:05:09": the way the title page words a saved position. */

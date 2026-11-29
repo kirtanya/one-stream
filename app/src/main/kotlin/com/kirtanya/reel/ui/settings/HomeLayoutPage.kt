@@ -27,6 +27,7 @@ import com.kirtanya.reel.ui.home.PosterStyle
 import com.kirtanya.reel.ui.home.RowIds
 import com.kirtanya.reel.ui.home.TvCardShape
 import com.kirtanya.reel.ui.home.TvCardSize
+import com.kirtanya.reel.ui.home.TvHomeStyle
 import com.kirtanya.reel.ui.home.TvStart
 import com.kirtanya.reel.ui.theme.Tokens
 
@@ -34,7 +35,8 @@ import com.kirtanya.reel.ui.theme.Tokens
 internal fun homeLayoutSummary(isTv: Boolean): String = listOfNotNull(
     HomeLayout.content.takeIf { it != ContentPreference.Both }?.label,
     if (isTv) null else "Hero: ${HomeLayout.hero.label}",
-    if (isTv) "${HomeLayout.tvCardShape.label.lowercase()} · ${HomeLayout.tvCardSize.label.lowercase()} cards"
+    if (isTv && HomeLayout.tvHomeStyle == TvHomeStyle.Stack) "card stack"
+    else if (isTv) "${HomeLayout.tvCardShape.label.lowercase()} · ${HomeLayout.tvCardSize.label.lowercase()} cards"
     else HomeLayout.posterStyle.label.lowercase() + " rows",
     HomeLayout.hidden.size.takeIf { it > 0 }?.let { "$it hidden" },
     if (isTv && HomeLayout.tvStart != TvStart.Home) "opens on ${HomeLayout.tvStart.label}" else null,
@@ -58,7 +60,11 @@ internal fun LazyListScope.homeLayoutItems(isTv: Boolean) {
     item(key = "look") {
         if (isTv) {
             // The screen behind the panel redraws as you choose.
-            Section("Cards", note = "Landscape cards show backdrops, portrait ones posters.") {
+            Section("Layout", note = "Card stack shows one big card per title. ◄ ► change title, ▲ ▼ change shelf.") {
+                Choices(TvHomeStyle.entries, HomeLayout.tvHomeStyle, { it.label }, HomeLayout::chooseTvHomeStyle)
+            }
+            // Card shape and size only apply to rows; the stack always shows one big landscape card.
+            if (HomeLayout.tvHomeStyle == TvHomeStyle.Rows) Section("Cards", note = "Landscape cards show backdrops, portrait ones posters.") {
                 Text("Shape", style = Tokens.Type.label, color = Tokens.Colors.text)
                 Choices(TvCardShape.entries, HomeLayout.tvCardShape, { it.label }, HomeLayout::chooseTvCardShape)
                 Text("Size", style = Tokens.Type.label, color = Tokens.Colors.text)
@@ -96,7 +102,7 @@ internal fun LazyListScope.homeLayoutItems(isTv: Boolean) {
 private fun <T> Choices(options: List<T>, chosen: T, label: (T) -> String, onChoose: (T) -> Unit) {
     // Chips wrap rather than squeeze (font 1.3 on a 360 dp phone).
     FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
-        options.forEach { o -> ReelButton(label(o), { onChoose(o) }, kind = if (o == chosen) ButtonKind.Primary else ButtonKind.Ghost) }
+        options.forEach { o -> ReelButton(label(o), { onChoose(o) }, kind = if (o == chosen) ButtonKind.Selected else ButtonKind.Ghost) }
     }
 }
 

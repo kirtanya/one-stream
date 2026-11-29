@@ -87,17 +87,27 @@ import kotlinx.coroutines.withContext
 
 private typealias DownloadFilter = com.kirtanya.reel.core.library.LibraryFilter
 
-private fun TorrentSnapshot.facts() = com.kirtanya.reel.core.library.LibraryFacts(
+internal fun TorrentSnapshot.facts() = com.kirtanya.reel.core.library.LibraryFacts(
     kept = mode == TorrentMode.DOWNLOAD, finished = phase == TorrentPhase.FINISHED || phase == TorrentPhase.SEEDING, streaming = streaming,
 )
 
 /**
- * Everything played or downloaded, in one list (core/library/LibraryList): storage at a glance, then the titles,
+ * Everything played or downloaded. TV shows downloads and the stream cache as one thing in two columns
+ * ([TvDownloadsScreen], docs/DECISIONS.md 2026-11-29); [onFindSomething] is the empty state's way to the Search tab.
+ * The phone keeps its one list (below).
+ */
+@Composable
+fun DownloadsScreen(isTv: Boolean, onAdd: () -> Unit, onOpenDest: (com.kirtanya.reel.ui.nav.Dest) -> Unit = {}, onFindSomething: () -> Unit = {}) {
+    if (isTv) TvDownloadsScreen(onOpenDest, onFindSomething) else PhoneDownloads(onAdd, onOpenDest)
+}
+
+/**
+ * Phone: everything played or downloaded, in one list (core/library/LibraryList): storage at a glance, then the titles,
  * downloading first. Kept titles stay; the rest is what you played and clears itself when space is needed.
  * Every row plays; Keep / Don't keep move a title between the two (docs/STREAMING_V2.md §7.3a).
  */
 @Composable
-fun DownloadsScreen(isTv: Boolean, onAdd: () -> Unit, onOpenDest: (com.kirtanya.reel.ui.nav.Dest) -> Unit = {}) {
+private fun PhoneDownloads(onAdd: () -> Unit, onOpenDest: (com.kirtanya.reel.ui.nav.Dest) -> Unit) {
     val context = LocalContext.current
     val engine = ReelApp.get(context).engine
     val fixed = com.kirtanya.reel.ui.common.LocalRenderData.current
@@ -111,8 +121,8 @@ fun DownloadsScreen(isTv: Boolean, onAdd: () -> Unit, onOpenDest: (com.kirtanya.
     var confirmCache by remember { mutableStateOf<TorrentSnapshot?>(null) }
     // Home disk (docs/HOME_DISK.md §17.4): badges, held downloads, at-home requests, delete-where. Phone only.
     val home = com.kirtanya.reel.ui.homedisk.rememberHomeView()
-    val showHome = !isTv && (home.setUp || home.jobs.isNotEmpty())
-    if (!isTv && fixed == null) LaunchedEffect(Unit) {
+    val showHome = home.setUp || home.jobs.isNotEmpty()
+    if (fixed == null) LaunchedEffect(Unit) {
         // Opening Downloads is one of the moments the outbox is sent and at-home progress fetched (§9.3).
         val client = ReelApp.get(context).home.client
         client.flush(force = true)
@@ -125,14 +135,11 @@ fun DownloadsScreen(isTv: Boolean, onAdd: () -> Unit, onOpenDest: (com.kirtanya.
     val origins = fixed?.origins ?: liveOrigins
     var cacheBytes by remember { mutableLongStateOf(fixed?.storage?.first ?: 0L) }
     var freeBytes by remember { mutableLongStateOf(fixed?.storage?.second ?: 0L) }
-    // The USB disk's free space, only when it is in play (docs/HOME_DISK.md §24.7).
-    var usbFree by remember { mutableStateOf<Long?>(fixed?.usbFree) }
     LaunchedEffect(Unit) {
         while (fixed?.storage == null) {
             withContext(Dispatchers.IO) {
                 cacheBytes = engine.cacheBytes()
                 freeBytes = runCatching { StatFs(engine.downloadsDir().path).availableBytes }.getOrDefault(0L)
-                if (isTv) usbFree = ReelApp.get(context).downloadPlacer.usbFreeBytes()
             }
             delay(3000)
         }
@@ -142,70 +149,33 @@ fun DownloadsScreen(isTv: Boolean, onAdd: () -> Unit, onOpenDest: (com.kirtanya.
     var openShows by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val open = openShows.split(',').mapNotNull { it.toIntOrNull() }.toSet()
     fun toggleShow(id: Int) { openShows = (if (id in open) open - id else open + id).joinToString(",") }
-    val groups = com.kirtanya.reel.core.library.DownloadGroups.group(shown, { it.infoHash }) { origins[it.infoHash.lowercase()] }
+    val groups = com.kirtanya.reel.core.library.DownloadGroups.group(shown, { it.infoHash }, { origins[it.infoHash.lowercase()] })
     var confirmDeleteShow by remember { mutableStateOf<com.kirtanya.reel.core.library.DownloadGroups.Show<TorrentSnapshot>?>(null) }
     val shownJobs = if (filter == DownloadFilter.ALL || filter == DownloadFilter.HOME) home.jobs.sortedByDescending { it.createdAt } else emptyList()
     val heldShown = torrents.filter { it.infoHash.lowercase() in home.held }
-    // "USB disk" / "This TV" lines show only once the disk is in play, so a TV without one looks as before.
-    val anyUsb = isTv && (usbFree != null || torrents.any { it.onUsb })
     // Disk checks once, not on every recomposition (and some devices can't answer at all).
     val saveDir = remember { runCatching { engine.downloadsDir().path.substringAfter("/0/") }.getOrNull() }
-    val needsFileAccess = remember { !isTv && Build.VERSION.SDK_INT >= 30 && runCatching { !Environment.isExternalStorageManager() }.getOrDefault(false) }
-    val side = if (isTv) Tokens.Space.tvSafeH else Tokens.Space.phoneGutter
-    // TV: a press that changes or removes the row the remote is on (Pause, Keep, Retry, Delete…) puts the remote back in
-    // the list instead of letting it fall to the rail.
-    val tvFocus = remember { TvListFocus() }
-    val shownNow by androidx.compose.runtime.rememberUpdatedState(com.kirtanya.reel.core.library.DownloadGroups.focusOrder(groups, open) { it.infoHash })
-    if (isTv) LaunchedEffect(tvFocus.pending) {
-        if (tvFocus.pending == 0) return@LaunchedEffect
-        val index = shownNow.indexOf(tvFocus.current)
-        val keys = tvFocus.keys
-        // Up to ~2 s: the engine can take a moment to report the change. Any key the person presses ends it.
-        repeat(120) {
-            androidx.compose.runtime.withFrameNanos { }
-            if (tvFocus.keys != keys) return@LaunchedEffect
-            if (!tvFocus.listFocused) {
-                val now = shownNow
-                val target = tvFocus.current?.takeIf { it in now } ?: now.getOrNull(index.coerceIn(0, (now.size - 1).coerceAtLeast(0)))
-                if (target != null) runCatching { tvFocus.requester(target).requestFocus() }
-            }
-        }
-    }
+    val needsFileAccess = remember { Build.VERSION.SDK_INT >= 30 && runCatching { !Environment.isExternalStorageManager() }.getOrDefault(false) }
+    val side = Tokens.Space.phoneGutter
 
     Box(Modifier.fillMaxSize().background(Tokens.Colors.canvas)) {
-        if (!isTv) AmbientGlow(Tokens.Colors.accent, strength = 0.28f)
-        // TV: the page glides to the focused row over the shared glide time, not Compose's spring.
-        val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-        val scope = androidx.compose.runtime.rememberCoroutineScope()
-        val list: @Composable () -> Unit = {
+        AmbientGlow(Tokens.Colors.accent, strength = 0.28f)
         LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize().then(
-                if (isTv) Modifier
-                    .onFocusChanged { tvFocus.listFocused = it.hasFocus }
-                    .onPreviewKeyEvent { if (it.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) tvFocus.keys++; false }
-                else Modifier,
-            ),
-            contentPadding = PaddingValues(start = side, end = side, top = if (isTv) Tokens.Space.l else 0.dp, bottom = if (isTv) Tokens.Space.tvSafeV else Tokens.Space.bottomBarClearance + Tokens.Space.xl),
-            verticalArrangement = Arrangement.spacedBy(if (isTv) Tokens.Space.xs else Tokens.Space.l),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = side, end = side, top = 0.dp, bottom = Tokens.Space.bottomBarClearance + Tokens.Space.xl),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Space.l),
         ) {
-            if (isTv) item(key = "title", contentType = "title") {
-                // Focus on Resume all / Clear shows the whole header: the glide alone would stop at the button's top
-                // and cut the storage lines above it.
-                Box(Modifier.onFocusChanged { if (it.hasFocus) scope.launch { listState.animateScrollToItem(0) } }) {
-                    TvHeader(torrents, cacheBytes, freeBytes, usbFree) { engine.trimCache(0) }
-                }
-            } else item(key = "title", contentType = "title") {
-                Row(Modifier.then(if (isTv) Modifier else Modifier.statusBarsPadding()).padding(top = Tokens.Space.l), verticalAlignment = Alignment.CenterVertically) {
+            item(key = "title", contentType = "title") {
+                Row(Modifier.statusBarsPadding().padding(top = Tokens.Space.l), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Downloads", style = if (isTv) Tokens.Type.hero else Tokens.Type.display, color = Tokens.Colors.text)
+                        Text("Downloads", style = Tokens.Type.display, color = Tokens.Colors.text)
                         if (saveDir != null) Text("Saving to $saveDir", style = Tokens.Type.caption, color = Tokens.Colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         SpeedLine()
                     }
-                    if (!isTv) GlassIconButton(Icons.Rounded.Add, "Add a link", onAdd)
+                    GlassIconButton(Icons.Rounded.Add, "Add a link", onAdd)
                 }
             }
-            if (!isTv) item(key = "storage", contentType = "storage") { StorageCard(torrents, cacheBytes, freeBytes, usbFree, false) { engine.trimCache(0) } }
+            item(key = "storage", contentType = "storage") { StorageCard(torrents, cacheBytes, freeBytes) { engine.trimCache(0) } }
             if (needsFileAccess) {
                 item(key = "access") {
                     ReelCard {
@@ -217,23 +187,15 @@ fun DownloadsScreen(isTv: Boolean, onAdd: () -> Unit, onOpenDest: (com.kirtanya.
                     }
                 }
             }
-            if (!isTv && home.waiting != null && heldShown.isNotEmpty()) item(key = "held") { WaitingCard(home, heldShown.size) }
+            if (home.waiting != null && heldShown.isNotEmpty()) item(key = "held") { WaitingCard(home, heldShown.size) }
             item(key = "filters", contentType = "filters") {
-                if (isTv) {
-                    // The same text tabs as the top bar (the tab's own inset is taken back so the text lines up with the title).
-                    Row(Modifier.offset(x = -Tokens.Space.m), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
-                        DownloadFilter.entries.filter { it != DownloadFilter.HOME || showHome }.forEach { f ->
-                            val count = if (f == DownloadFilter.HOME) home.jobs.size else torrents.count { it.matches(f) }
-                            com.kirtanya.reel.ui.tv.TvTab("${f.label} · $count", null, selected = filter == f) { filter = f }
-                        }
-                    }
-                } else LazyRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
                     // Phone: Resume all / Pause all leads the filter row (its own line made the page taller; beside the
                     // title it pushed "Downloads" onto two lines).
                     if (resumable(torrents).isNotEmpty() || pausable(torrents).isNotEmpty()) item(key = "all") { AllButton(torrents) }
                     items(DownloadFilter.entries.filter { it != DownloadFilter.HOME || showHome }) { f ->
                         val count = if (f == DownloadFilter.HOME) home.jobs.size else torrents.count { it.matches(f) }
-                        ReelButton("${f.label} · $count", { filter = f }, kind = if (filter == f) ButtonKind.Primary else ButtonKind.Ghost)
+                        ReelButton("${f.label} · $count", { filter = f }, kind = if (filter == f) ButtonKind.Selected else ButtonKind.Ghost)
                     }
                 }
             }
@@ -246,9 +208,8 @@ fun DownloadsScreen(isTv: Boolean, onAdd: () -> Unit, onOpenDest: (com.kirtanya.
                     EmptyState(
                         Icons.Rounded.Download,
                         if (filter == DownloadFilter.KEPT) "Nothing kept yet" else "Nothing here yet",
-                        if (isTv) "What you play shows up here. Download from a title's sources to keep it."
-                        else "Tap + to add a magnet link or a .torrent file, or download from a title's sources.",
-                        action = if (!isTv) ({ ReelButton("Add a link", onAdd, kind = ButtonKind.Primary, icon = Icons.Rounded.Add) }) else null,
+                        "Tap + to add a magnet link or a .torrent file, or download from a title's sources.",
+                        action = { ReelButton("Add a link", onAdd, kind = ButtonKind.Primary, icon = Icons.Rounded.Add) },
                     )
                 }
             }
@@ -260,24 +221,22 @@ fun DownloadsScreen(isTv: Boolean, onAdd: () -> Unit, onOpenDest: (com.kirtanya.
             }
             val card: @Composable (TorrentSnapshot, Modifier) -> Unit = { t, m ->
                 val origin = origins[t.infoHash.lowercase()]
-                androidx.compose.runtime.CompositionLocalProvider(LocalTvListFocus provides tvFocus.takeIf { isTv }) { DownloadCard(
-                    t, onDelete = { confirmDelete = t }, onMore = { more = t }, home = home.takeIf { !isTv && t.mode == TorrentMode.DOWNLOAD }, tv = isTv, anyUsb = anyUsb,
-                    onChangeSource = origin?.let { o -> { onOpenDest(sourcesDest(o, t.infoHash)) } }, origin = origin,
+                DownloadCard(
+                    t, onDelete = { confirmDelete = t }, onMore = { more = t }, home = home.takeIf { t.mode == TorrentMode.DOWNLOAD },
+                    onChangeSource = origin?.let { o -> { onOpenDest(sourcesDest(o, t.infoHash)) } },
                     modifier = m,
-                ) }
+                )
             }
             for (entry in groups) when (entry) {
                 is com.kirtanya.reel.core.library.DownloadGroups.Single -> item(key = entry.key, contentType = "title") { card(entry.item, Modifier.animateItem()) }
                 is com.kirtanya.reel.core.library.DownloadGroups.Show -> {
                     val isOpen = entry.tmdbId in open
                     item(key = entry.key, contentType = "show") {
-                        androidx.compose.runtime.CompositionLocalProvider(LocalTvListFocus provides tvFocus.takeIf { isTv }) {
-                            ShowRow(
-                                entry, origins[entry.items.first().infoHash.lowercase()], isOpen, isTv,
-                                onToggle = { toggleShow(entry.tmdbId) }, onDeleteAll = { confirmDeleteShow = entry }, modifier = Modifier.animateItem(),
-                                onMore = { onOpenDest(com.kirtanya.reel.ui.nav.Dest.DownloadEpisodes(com.kirtanya.reel.core.tmdb.TitleRef(com.kirtanya.reel.core.tmdb.MediaType.TV, entry.tmdbId))) },
-                            )
-                        }
+                        ShowRow(
+                            entry, isOpen,
+                            onToggle = { toggleShow(entry.tmdbId) }, onDeleteAll = { confirmDeleteShow = entry }, modifier = Modifier.animateItem(),
+                            onMore = { onOpenDest(com.kirtanya.reel.ui.nav.Dest.DownloadEpisodes(com.kirtanya.reel.core.tmdb.TitleRef(com.kirtanya.reel.core.tmdb.MediaType.TV, entry.tmdbId))) },
+                        )
                     }
                     if (isOpen) for (season in entry.seasons) {
                         item(key = "${entry.key}:s${season.number}", contentType = "season") {
@@ -292,8 +251,6 @@ fun DownloadsScreen(isTv: Boolean, onAdd: () -> Unit, onOpenDest: (com.kirtanya.
                 }
             }
         }
-        }
-        if (isTv) com.kirtanya.reel.ui.tv.TvColumnGlide(reveal = Tokens.Space.l, content = list) else list()
     }
 
     more?.let { t ->
@@ -329,7 +286,7 @@ fun DownloadsScreen(isTv: Boolean, onAdd: () -> Unit, onOpenDest: (com.kirtanya.
             containerColor = Tokens.Colors.surface1,
             title = { Text("Don't keep it?", style = Tokens.Type.heading, color = Tokens.Colors.text) },
             text = { Text(com.kirtanya.reel.core.library.LibraryList.unkeepConfirm(finished), style = Tokens.Type.body, color = Tokens.Colors.textSecondary) },
-            confirmButton = { ReelButton("Don't keep", { engine.keepAsCache(t.infoHash); tvFocus.acted(); confirmCache = null }, kind = ButtonKind.Primary, icon = Icons.Rounded.Theaters) },
+            confirmButton = { ReelButton("Don't keep", { engine.keepAsCache(t.infoHash); confirmCache = null }, kind = ButtonKind.Primary, icon = Icons.Rounded.Theaters) },
             dismissButton = { ReelButton("Keep it", { confirmCache = null }, kind = ButtonKind.Ghost) },
         )
     }
@@ -350,14 +307,13 @@ fun DownloadsScreen(isTv: Boolean, onAdd: () -> Unit, onOpenDest: (com.kirtanya.
                             ReelApp.get(context).downloadOrigins.remove(t.infoHash)
                         }
                     }
-                    tvFocus.acted()
                     confirmDeleteShow = null
                 }, kind = ButtonKind.Primary, icon = Icons.Rounded.Delete)
             },
             dismissButton = { ReelButton("Keep them", { confirmDeleteShow = null }, kind = ButtonKind.Ghost) },
         )
     }
-    confirmDelete?.takeIf { !isTv && it.mode == TorrentMode.DOWNLOAD && !it.http }?.let { t ->
+    confirmDelete?.takeIf { it.mode == TorrentMode.DOWNLOAD && !it.http }?.let { t ->
         // Delete-where (§14): until a disk is there, its choices show "Home disk not connected".
         com.kirtanya.reel.ui.homedisk.DeleteWhereDialog(
             com.kirtanya.reel.ui.sources.releaseName(t.name),
@@ -372,7 +328,7 @@ fun DownloadsScreen(isTv: Boolean, onAdd: () -> Unit, onOpenDest: (com.kirtanya.
             onDismiss = { confirmDelete = null },
         )
     }
-    confirmDelete?.takeIf { isTv || it.mode != TorrentMode.DOWNLOAD || it.http }?.let { t ->
+    confirmDelete?.takeIf { it.mode != TorrentMode.DOWNLOAD || it.http }?.let { t ->
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
             containerColor = Tokens.Colors.surface1,
@@ -386,7 +342,6 @@ fun DownloadsScreen(isTv: Boolean, onAdd: () -> Unit, onOpenDest: (com.kirtanya.
                         engine.remove(t.infoHash, deleteFiles = true)
                         ReelApp.get(context).downloadOrigins.remove(t.infoHash)
                     }
-                    tvFocus.acted()
                     confirmDelete = null
                 }, kind = ButtonKind.Primary, icon = Icons.Rounded.Delete)
             },
@@ -396,30 +351,11 @@ fun DownloadsScreen(isTv: Boolean, onAdd: () -> Unit, onOpenDest: (com.kirtanya.
 }
 
 @Composable
-private fun StorageCard(torrents: List<TorrentSnapshot>, cacheBytes: Long, freeBytes: Long, usbFree: Long?, isTv: Boolean, onClearCache: () -> Unit) {
+private fun StorageCard(torrents: List<TorrentSnapshot>, cacheBytes: Long, freeBytes: Long, onClearCache: () -> Unit) {
     // The bar is the TV's own storage: downloads on the USB disk are counted on their own line.
     val downloaded = torrents.filter { it.mode == TorrentMode.DOWNLOAD && !it.onUsb }.sumOf { it.doneBytes }
-    val onUsbBytes = torrents.filter { it.mode == TorrentMode.DOWNLOAD && it.onUsb }.sumOf { it.doneBytes }
     val used = downloaded + cacheBytes
     val total = (used + freeBytes).coerceAtLeast(1)
-    if (isTv) {
-        // One slim row: the number that matters, the bar, what fills it, and the one action.
-        ReelCard(padding = Tokens.Space.l, spacing = 0.dp) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xl)) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
-                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
-                        Text(formatBytes(freeBytes), style = Tokens.Type.title, color = Tokens.Colors.text)
-                        Text("free on this device", style = Tokens.Type.label, color = Tokens.Colors.textSecondary, modifier = Modifier.padding(bottom = 1.dp))
-                    }
-                    GradientProgress(used.toFloat() / total, height = 4.dp)
-                    Text("${formatBytes(downloaded)} kept  ·  ${formatBytes(cacheBytes)} not kept", style = Tokens.Type.caption, color = Tokens.Colors.textSecondary)
-                    if (usbFree != null) Text("USB disk: ${formatBytes(usbFree)} free  ·  ${formatBytes(onUsbBytes)} kept", style = Tokens.Type.caption, color = Tokens.Colors.textSecondary)
-                }
-                if (cacheBytes > 0) ReelButton("Clear what isn't kept", onClearCache, kind = ButtonKind.Secondary, icon = Icons.Rounded.Delete)
-            }
-        }
-        return
-    }
     ReelCard {
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
             Text(formatBytes(freeBytes), style = Tokens.Type.title, color = Tokens.Colors.text)
@@ -435,14 +371,10 @@ private fun StorageCard(torrents: List<TorrentSnapshot>, cacheBytes: Long, freeB
 }
 
 @Composable
-private fun DownloadCard(t: TorrentSnapshot, onDelete: () -> Unit, onMore: (() -> Unit)?, home: com.kirtanya.reel.ui.homedisk.HomeView? = null, tv: Boolean = false, anyUsb: Boolean = false, onChangeSource: (() -> Unit)? = null, origin: com.kirtanya.reel.core.library.DownloadOrigin? = null, modifier: Modifier = Modifier) {
+private fun DownloadCard(t: TorrentSnapshot, onDelete: () -> Unit, onMore: (() -> Unit)?, home: com.kirtanya.reel.ui.homedisk.HomeView? = null, onChangeSource: (() -> Unit)? = null, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val engine = ReelApp.get(context).engine
     val done = t.phase == TorrentPhase.FINISHED || t.phase == TorrentPhase.SEEDING
-    if (tv) {
-        DownloadRowTv(t, done, onDelete, onMore.takeIf { t.mode == TorrentMode.DOWNLOAD }, anyUsb, onChangeSource, origin, modifier)
-        return
-    }
     ReelCard(modifier.widthIn(max = 980.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m), verticalAlignment = Alignment.CenterVertically) {
             // Tile: initial on the accent gradient (torrents have no artwork).
@@ -497,24 +429,24 @@ private fun DownloadCard(t: TorrentSnapshot, onDelete: () -> Unit, onMore: (() -
     }
 }
 
-private fun sourcesDest(o: com.kirtanya.reel.core.library.DownloadOrigin, replacing: String): com.kirtanya.reel.ui.nav.Dest.Sources {
+internal fun sourcesDest(o: com.kirtanya.reel.core.library.DownloadOrigin, replacing: String): com.kirtanya.reel.ui.nav.Dest.Sources {
     val type = if (o.type == com.kirtanya.reel.core.tmdb.MediaType.TV.path) com.kirtanya.reel.core.tmdb.MediaType.TV else com.kirtanya.reel.core.tmdb.MediaType.MOVIE
     return com.kirtanya.reel.ui.nav.Dest.Sources(com.kirtanya.reel.core.tmdb.TitleRef(type, o.tmdbId), o.season, o.episode, download = true, replacing = replacing)
 }
 
-private fun pauseDownload(context: android.content.Context, t: TorrentSnapshot) {
+internal fun pauseDownload(context: android.content.Context, t: TorrentSnapshot) {
     val app = ReelApp.get(context)
     if (t.http) app.httpDownloads.pause(t.infoHash) else app.engine.pause(t.infoHash)
 }
 
-private fun resumeDownload(context: android.content.Context, t: TorrentSnapshot) {
+internal fun resumeDownload(context: android.content.Context, t: TorrentSnapshot) {
     val app = ReelApp.get(context)
     if (t.http) app.httpDownloads.resume(t.infoHash) else app.engine.resume(t.infoHash)
 }
 
 /** Play (finished) / Play now (still downloading, streamed from its torrent). A direct download plays its local file, on the disk or the TV. */
 @Composable
-private fun PlayButton(t: TorrentSnapshot, done: Boolean) {
+internal fun PlayButton(t: TorrentSnapshot, done: Boolean) {
     val context = LocalContext.current
     ReelButton(if (done || t.mode == TorrentMode.STREAM) "Play" else "Play now", {
         if (t.http) {
@@ -529,7 +461,7 @@ private fun PlayButton(t: TorrentSnapshot, done: Boolean) {
 }
 
 /** A direct download far enough along to play (the same rule as the title page, core/library/TitleDownload). */
-private fun httpReady(t: TorrentSnapshot): Boolean =
+internal fun httpReady(t: TorrentSnapshot): Boolean =
     t.http && t.phase == TorrentPhase.DOWNLOADING && !t.notReady &&
         t.doneBytes >= minOf(com.kirtanya.reel.core.library.TitleDownload.HTTP_READY_BYTES, (t.wantedBytes / 2).takeIf { it > 0 } ?: Long.MAX_VALUE)
 
@@ -551,14 +483,6 @@ private fun NotReadyNotice(t: TorrentSnapshot, onChangeSource: (() -> Unit)?) {
     }
 }
 
-/** TV: the width of every row's button area (the widest set: Retry + Change source + Delete), so the text column is equally wide on every row. */
-private val TV_ACTIONS_WIDTH = 312.dp
-private val TV_THUMB_WIDTH = 112.dp
-
-/**
- * TV header: the title on the left, storage on the right (free space, a thin bar, what fills it, and its one action), so the
- * list starts high on a 540 dp screen instead of under a big storage card.
- */
 /** "Internet 38 Mbps · 2 downloads at once" once the line has been measured (Settings → Storage tests it). */
 @Composable
 private fun SpeedLine() {
@@ -581,7 +505,7 @@ private val SHOW_INDENT = Tokens.Space.xl
  */
 @Composable
 private fun ShowRow(
-    show: com.kirtanya.reel.core.library.DownloadGroups.Show<TorrentSnapshot>, origin: com.kirtanya.reel.core.library.DownloadOrigin?, isOpen: Boolean, tv: Boolean,
+    show: com.kirtanya.reel.core.library.DownloadGroups.Show<TorrentSnapshot>, isOpen: Boolean,
     onToggle: () -> Unit, onDeleteAll: () -> Unit, modifier: Modifier = Modifier, onMore: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -592,47 +516,14 @@ private fun ShowRow(
     val progress = if (wanted > 0) items.sumOf { it.doneBytes }.toFloat() / wanted else items.map { it.progress }.average().toFloat()
     val paused = resumable(items)
     val moving = pausable(items)
-    val listFocus = LocalTvListFocus.current
-    fun act(f: () -> Unit): () -> Unit = { f(); listFocus?.acted() }
     @Composable fun PauseOrResume() {
         when {
-            paused.isNotEmpty() -> GlassIconButton(Icons.Rounded.Download, "Resume all episodes", act { paused.forEach { resumeDownload(context, it) } })
-            moving.isNotEmpty() -> GlassIconButton(Icons.Rounded.Pause, "Pause all episodes", act { moving.forEach { pauseDownload(context, it) } })
+            paused.isNotEmpty() -> GlassIconButton(Icons.Rounded.Download, "Resume all episodes", { paused.forEach { resumeDownload(context, it) } })
+            moving.isNotEmpty() -> GlassIconButton(Icons.Rounded.Pause, "Pause all episodes", { moving.forEach { pauseDownload(context, it) } })
         }
     }
     val toggleLabel = if (isOpen) "Hide episodes" else "Show episodes"
     val toggleIcon = if (isOpen) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown
-    if (tv) {
-        val shape = RoundedCornerShape(Tokens.Radius.l)
-        var focused by remember { mutableStateOf(false) }
-        val bg by androidx.compose.animation.animateColorAsState(
-            if (focused) Tokens.Colors.surface1 else Tokens.Colors.canvas,
-            androidx.compose.animation.core.tween(Tokens.Motion.focusFadeMs, easing = Tokens.Motion.easing), label = "show",
-        )
-        Row(
-            modifier.fillMaxWidth().onFocusChanged { focused = it.hasFocus; if (it.hasFocus) listFocus?.current = show.key }.clip(shape).background(bg).padding(Tokens.Space.m),
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            DownloadThumb(items.first(), origin?.copy(season = null, episode = null))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
-                Text(show.name, style = Tokens.Type.heading, color = Tokens.Colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(summary, style = Tokens.Type.caption, color = Tokens.Colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (ready < items.size) GradientProgress(progress, Modifier.padding(top = Tokens.Space.xs), height = 3.dp)
-            }
-            Row(
-                Modifier.width(TV_ACTIONS_WIDTH)
-                    .then(if (listFocus != null) Modifier.focusRequester(listFocus.requester(show.key)) else Modifier)
-                    .focusGroup(),
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s, Alignment.End), verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ReelButton(toggleLabel, onToggle, kind = ButtonKind.Secondary, icon = toggleIcon)
-                GlassIconButton(Icons.Rounded.Add, "Download more episodes", onMore)
-                PauseOrResume()
-                GlassIconButton(Icons.Rounded.Delete, "Delete all episodes", onDeleteAll)
-            }
-        }
-        return
-    }
     ReelCard(modifier.widthIn(max = 980.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
             Text(show.name, style = Tokens.Type.label, color = Tokens.Colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -649,35 +540,12 @@ private fun ShowRow(
     }
 }
 
-@Composable
-private fun TvHeader(torrents: List<TorrentSnapshot>, cacheBytes: Long, freeBytes: Long, usbFree: Long?, onClearCache: () -> Unit) {
-    val downloaded = torrents.filter { it.mode == TorrentMode.DOWNLOAD && !it.onUsb }.sumOf { it.doneBytes }
-    val onUsbBytes = torrents.filter { it.mode == TorrentMode.DOWNLOAD && it.onUsb }.sumOf { it.doneBytes }
-    val used = downloaded + cacheBytes
-    val total = (used + freeBytes).coerceAtLeast(1)
-    Row(Modifier.fillMaxWidth().padding(top = Tokens.Space.l), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xl)) {
-        Text("Downloads", Modifier.weight(1f), style = Tokens.Type.display, color = Tokens.Colors.text)
-        Column(Modifier.width(260.dp), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
-                Text(formatBytes(freeBytes), style = Tokens.Type.heading, color = Tokens.Colors.text)
-                Text("free on this TV", style = Tokens.Type.caption, color = Tokens.Colors.textSecondary, modifier = Modifier.padding(bottom = 3.dp))
-            }
-            GradientProgress(used.toFloat() / total, height = 3.dp)
-            Text("${formatBytes(downloaded)} kept  ·  ${formatBytes(cacheBytes)} not kept", style = Tokens.Type.caption, color = Tokens.Colors.textSecondary, maxLines = 1)
-            if (usbFree != null) Text("USB disk: ${formatBytes(usbFree)} free  ·  ${formatBytes(onUsbBytes)} kept", style = Tokens.Type.caption, color = Tokens.Colors.textSecondary, maxLines = 1)
-            SpeedLine()
-        }
-        AllButton(torrents)
-        if (cacheBytes > 0) ReelButton("Clear what isn't kept", onClearCache, kind = ButtonKind.Secondary, icon = Icons.Rounded.Delete)
-    }
-}
-
 /** Downloads Resume all would start: paused and not finished (the overnight rule still holds its own). */
-private fun resumable(torrents: List<TorrentSnapshot>) =
+internal fun resumable(torrents: List<TorrentSnapshot>) =
     torrents.filter { it.mode == TorrentMode.DOWNLOAD && it.phase == TorrentPhase.PAUSED && it.progress < 1f && !it.waitingForDisk }
 
 /** Downloads Pause all would stop: moving now. */
-private fun pausable(torrents: List<TorrentSnapshot>) =
+internal fun pausable(torrents: List<TorrentSnapshot>) =
     torrents.filter { it.mode == TorrentMode.DOWNLOAD && it.phase in setOf(TorrentPhase.DOWNLOADING, TorrentPhase.METADATA) && !it.streaming }
 
 /** "Resume all" when anything is paused, else "Pause all" while something downloads; nothing when neither. */
@@ -689,121 +557,6 @@ private fun AllButton(torrents: List<TorrentSnapshot>) {
     when {
         paused.isNotEmpty() -> ReelButton("Resume all", { paused.forEach { resumeDownload(context, it) } }, kind = ButtonKind.Secondary, icon = Icons.Rounded.Download)
         moving.isNotEmpty() -> ReelButton("Pause all", { moving.forEach { pauseDownload(context, it) } }, kind = ButtonKind.Secondary, icon = Icons.Rounded.Pause)
-    }
-}
-
-/**
- * TV: one flat row per download, like a TV list rather than a stack of phone cards: the title's picture, then name, status and a
- * thin progress line, then every action in one fixed-width group at the right. Notices (not ready, waiting for night, nobody
- * sharing, an error) are a line of text in the middle and their buttons join the group, so nothing focusable hangs under a row
- * and up / down always goes from row to row. The row lights up while any of its buttons has focus.
- */
-@Composable
-private fun DownloadRowTv(
-    t: TorrentSnapshot, done: Boolean, onDelete: () -> Unit, onMore: (() -> Unit)?, anyUsb: Boolean = false,
-    onChangeSource: (() -> Unit)? = null, origin: com.kirtanya.reel.core.library.DownloadOrigin? = null, modifier: Modifier = Modifier,
-) {
-    val context = LocalContext.current
-    val app = ReelApp.get(context)
-    val shape = RoundedCornerShape(Tokens.Radius.l)
-    var focused by remember { mutableStateOf(false) }
-    val listFocus = LocalTvListFocus.current
-    // A press that can change the row's buttons (or the row itself) asks the list to keep the remote here.
-    fun act(f: () -> Unit): () -> Unit = { f(); listFocus?.acted() }
-    val bg by androidx.compose.animation.animateColorAsState(
-        if (focused) Tokens.Colors.surface1 else Tokens.Colors.canvas,
-        androidx.compose.animation.core.tween(Tokens.Motion.focusFadeMs, easing = Tokens.Motion.easing), label = "row",
-    )
-    val notice: Pair<String, androidx.compose.ui.graphics.Color>? = when {
-        t.notReady -> (t.error ?: "Not ready yet. Try again later or pick another source") to Tokens.Colors.warn
-        t.error != null -> t.error to Tokens.Colors.danger
-        t.notice != null -> t.notice to Tokens.Colors.textSecondary
-        t.stalledForSec >= 120 -> "No one is sharing this right now. It'll continue when someone does." to Tokens.Colors.warn
-        else -> null
-    }
-    Row(
-        modifier.fillMaxWidth().onFocusChanged { focused = it.hasFocus; if (it.hasFocus) listFocus?.current = t.infoHash }.clip(shape).background(bg).padding(Tokens.Space.m),
-        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l), verticalAlignment = Alignment.CenterVertically,
-    ) {
-        DownloadThumb(t, origin)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
-            val release = com.kirtanya.reel.ui.sources.releaseName(t.name)
-            Text(origin?.label ?: release, style = Tokens.Type.heading, color = Tokens.Colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (origin != null) Text(release, style = Tokens.Type.caption, color = Tokens.Colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!t.notReady && t.error == null) Text(
-                statusLine(t, if (!anyUsb || t.mode != TorrentMode.DOWNLOAD) null else if (t.onUsb) "USB disk" else "This TV"),
-                style = Tokens.Type.caption, color = Tokens.Colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            notice?.let { (text, color) -> Text(text, style = Tokens.Type.caption, color = color, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-            if (!done && !t.notReady && t.mode == TorrentMode.DOWNLOAD) GradientProgress(t.progress, Modifier.padding(top = Tokens.Space.xs), height = 3.dp)
-        }
-        // Fixed width, packed to the right: every row's text column is the same width and every row's buttons end at the far right.
-        Row(
-            Modifier.width(TV_ACTIONS_WIDTH)
-                .then(if (listFocus != null) Modifier.focusRequester(listFocus.requester(t.infoHash)) else Modifier)
-                .focusGroup(),
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
-            when {
-                t.notReady -> {
-                    ReelButton("Retry", act { resumeDownload(context, t) }, kind = ButtonKind.Secondary, icon = Icons.Rounded.Download)
-                    if (onChangeSource != null) ReelButton("Change source", onChangeSource, kind = ButtonKind.Ghost, icon = Icons.Rounded.SwapHoriz)
-                }
-                // Waiting for the night window: starting it is the point of the row (Play now would start it anyway).
-                t.waitingForNight -> ReelButton("Start now", act { app.engine.startNow(t.infoHash) }, kind = ButtonKind.Secondary, icon = Icons.Rounded.Download)
-                else -> {
-                    if (!t.http || done || httpReady(t)) PlayButton(t, done)
-                    if (t.mode == TorrentMode.STREAM) {
-                        ReelButton("Keep", act {
-                            app.engine.keep(t.infoHash)
-                            android.widget.Toast.makeText(context, com.kirtanya.reel.core.library.LibraryList.KEEP_TOAST, android.widget.Toast.LENGTH_SHORT).show()
-                        }, kind = ButtonKind.Ghost, icon = Icons.Rounded.SaveAlt)
-                    } else if (!done) {
-                        // One button that changes its icon, so the remote stays on it when Pause becomes Resume.
-                        val paused = t.phase == TorrentPhase.PAUSED || (t.http && t.phase == TorrentPhase.ERROR)
-                        GlassIconButton(
-                            if (paused) Icons.Rounded.Download else Icons.Rounded.Pause, if (paused) "Resume" else "Pause",
-                            act { if (paused) resumeDownload(context, t) else pauseDownload(context, t) },
-                        )
-                    }
-                }
-            }
-            GlassIconButton(Icons.Rounded.Delete, "Delete", onDelete)
-            if (onMore != null && !t.notReady) GlassIconButton(Icons.Rounded.MoreVert, "More", onMore)
-        }
-    }
-}
-
-/**
- * The title's picture (16:9): the episode's still for an episode, else the film / show backdrop, from TMDB (cached in memory by
- * the repository, on disk by the image loader). Without a known title (a pasted link) it is the initial on a tile.
- */
-@Composable
-private fun DownloadThumb(t: TorrentSnapshot, origin: com.kirtanya.reel.core.library.DownloadOrigin?) {
-    val fixed = com.kirtanya.reel.ui.common.LocalRenderData.current
-    val context = LocalContext.current
-    val url by androidx.compose.runtime.produceState<String?>(fixed?.downloadArt?.let { f -> origin?.let(f) }, origin) {
-        if (fixed != null || origin == null) return@produceState
-        val tmdb = ReelApp.get(context).tmdb
-        val isShow = origin.type == com.kirtanya.reel.core.tmdb.MediaType.TV.path
-        value = runCatching {
-            val season = origin.season
-            val still = if (isShow && season != null && origin.episode != null)
-                tmdb.season(origin.tmdbId, season).firstOrNull { it.number == origin.episode }?.stillPath else null
-            still?.let { com.kirtanya.reel.core.tmdb.TmdbImages.still(it, "w300") } ?: run {
-                val type = if (isShow) com.kirtanya.reel.core.tmdb.MediaType.TV else com.kirtanya.reel.core.tmdb.MediaType.MOVIE
-                com.kirtanya.reel.core.tmdb.TmdbImages.backdrop(tmdb.details(com.kirtanya.reel.core.tmdb.TitleRef(type, origin.tmdbId)).summary.backdropPath, "w300")
-            }
-        }.getOrNull()
-    }
-    val shape = RoundedCornerShape(Tokens.Radius.m)
-    Box(
-        Modifier.width(TV_THUMB_WIDTH).aspectRatio(16f / 9f).clip(shape).background(Tokens.Colors.surface3)
-            .border(Tokens.Size.hairline, Tokens.Colors.hairline, shape),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (url != null) com.kirtanya.reel.ui.common.RemoteImage(url, Modifier.matchParentSize())
-        else if (t.mode == TorrentMode.STREAM) androidx.compose.material3.Icon(Icons.Rounded.Theaters, null, tint = Tokens.Colors.textSecondary)
-        else Text(t.name.trim().take(1).uppercase(), style = Tokens.Type.title, color = Tokens.Colors.textSecondary)
     }
 }
 
@@ -946,17 +699,3 @@ private fun AtHomeCard(j: com.kirtanya.reel.homedisk.PhoneJob, home: com.kirtany
         j.note?.takeIf { j.state != com.kirtanya.reel.core.sync.JobState.WAITING_DISK }?.let { Text(it, style = Tokens.Type.caption, color = Tokens.Colors.textSecondary) }
     }
 }
-
-
-/** TV: where the remote is in the downloads list, so a press that changes or removes its row can put it back. */
-private class TvListFocus {
-    private val rows = mutableMapOf<String, androidx.compose.ui.focus.FocusRequester>()
-    var current by mutableStateOf<String?>(null)
-    var listFocused by mutableStateOf(false)
-    var pending by androidx.compose.runtime.mutableIntStateOf(0)
-    var keys = 0
-    fun requester(hash: String) = rows.getOrPut(hash) { androidx.compose.ui.focus.FocusRequester() }
-    fun acted() { pending++ }
-}
-
-private val LocalTvListFocus = androidx.compose.runtime.staticCompositionLocalOf<TvListFocus?> { null }

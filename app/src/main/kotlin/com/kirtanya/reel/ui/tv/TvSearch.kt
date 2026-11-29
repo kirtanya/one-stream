@@ -1,5 +1,13 @@
 package com.kirtanya.reel.ui.tv
 
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.foundation.layout.offset
+import com.kirtanya.reel.ui.common.EnterRowAtStart
+import com.kirtanya.reel.ui.common.rowStart
 import android.content.Intent
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -52,7 +60,6 @@ import com.kirtanya.reel.core.tmdb.TitleSummary
 import com.kirtanya.reel.ui.common.RequestFocusOnce
 import com.kirtanya.reel.ui.common.focusCard
 import com.kirtanya.reel.ui.nav.Dest
-import com.kirtanya.reel.ui.phone.GenreBrowser
 import com.kirtanya.reel.ui.phone.RecentSearches
 import com.kirtanya.reel.ui.phone.SearchKind
 import com.kirtanya.reel.ui.phone.SearchResults
@@ -144,8 +151,19 @@ fun TvSearch(onOpen: (TitleSummary) -> Unit, onOpenDest: (Dest) -> Unit = {}, in
         Spacer(Modifier.width(ColumnGap))
         Column(Modifier.weight(1f).padding(top = Tokens.Space.tvSafeV)) {
             // The same text tabs as the rest of the TV.
-            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
-                SearchKind.entries.forEach { k -> TvTab(k.label, null, selected = kind == k) { kind = k } }
+            // Pulled left by a tab's inner padding so "All" lines up with the grid. ◄ off the first tab goes back to the
+            // keyboard, never the rail; ▲ from the grid lands on the selected tab.
+            EnterRowAtStart(always = true) {
+                Row(Modifier.offset(x = -Tokens.Space.m), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
+                    SearchKind.entries.forEachIndexed { i, k ->
+                        val leave = if (i == 0) Modifier.onPreviewKeyEvent { e ->
+                            if (e.key != Key.DirectionLeft) return@onPreviewKeyEvent false
+                            if (e.type == KeyEventType.KeyDown) toKeyboard()
+                            true
+                        } else Modifier
+                        TvTab(k.label, null, selected = kind == k, modifier = leave.rowStart(kind == k)) { kind = k }
+                    }
+                }
             }
             SearchResults(
                 debounced, kind, GridCells.Fixed(COLUMNS), 0.dp, Tokens.Space.tvSafeV,
@@ -153,7 +171,6 @@ fun TvSearch(onOpen: (TitleSummary) -> Unit, onOpenDest: (Dest) -> Unit = {}, in
                 focusFirst = firstResult, tvColumns = COLUMNS, onExitLeft = ::toKeyboard,
                 showText = false, onFocusItem = { focused.value = it },
                 onResults = { list -> titles = list.map { it.title } },
-                browse = { TvRowPivot(0.dp) { GenreBrowser(kind, rows = 1, onOpen = { g, type -> onOpenDest(Dest.Collection(g.name, genre = g, genreType = type)) }) } },
             )
         }
     }

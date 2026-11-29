@@ -140,7 +140,7 @@ fun ContinueRow(
     }
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
         RowHeader("Continue watching", sidePadding)
-        FixedFocusRow(sidePadding) {
+        FixedFocusRow(sidePadding, listState) {
             LazyRow(
                 // TV: up/down between rows comes back to the card last focused in this row.
                 modifier = Modifier.focusRequester(rowFocus).focusRestorer(),
@@ -154,6 +154,7 @@ fun ContinueRow(
                         onFocus = onFocus?.let { { it(item) } },
                         onLongClick = { options = item },
                         onClick = { openContinueTitle(context, item, onOpenDest) },
+                        index = i,
                     )
                 }
             }
@@ -175,12 +176,14 @@ private fun ContinueCard(
     onFocus: (() -> Unit)?,
     onLongClick: () -> Unit,
     onClick: () -> Unit,
+    index: Int = -1,
 ) {
     val p = item.entry.playback
     val tv = LocalIsTv.current
     val shape = RoundedCornerShape(Tokens.Radius.media)
     val frame = Modifier
         .then(if (firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier)
+        .then(if (index >= 0) Modifier.rowItem(index) else Modifier)
         .then(if (tv) Modifier.width(cardWidth) else Modifier.fillMaxWidth())
         .aspectRatio(16f / 9f)
         .focusCard(shape = shape, onFocus = onFocus, onLongClick = onLongClick, outset = tv, onClick = onClick)

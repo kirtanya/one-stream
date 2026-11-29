@@ -70,6 +70,6 @@ private fun PrefetchRow() {
 @Composable
 private fun <T> Choices(values: List<T>, selected: T, label: (T) -> String, onPick: (T) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
-        values.forEach { v -> ReelButton(label(v), { onPick(v) }, kind = if (v == selected) ButtonKind.Primary else ButtonKind.Ghost) }
+        values.forEach { v -> ReelButton(label(v), { onPick(v) }, kind = if (v == selected) ButtonKind.Selected else ButtonKind.Ghost) }
     }
 }

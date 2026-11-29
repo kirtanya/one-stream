@@ -3,6 +3,11 @@ package com.kirtanya.reel.ui.tv
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.border
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.runtime.key
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -122,10 +127,10 @@ import com.kirtanya.reel.ui.title.rememberTitle
 import kotlinx.coroutines.launch
 
 /**
- * TV title page, a cinematic 50/50 (docs/TV_CLEAN_REDESIGN.md §4): the backdrop fills the right half edge to edge, the left
- * half has the logo, one facts line, three lines of story and then the way to play. A film lists its sources right
- * there (best first, OK plays, hold OK opens the options menu); a series lists season tabs and episodes, and OK on an episode opens
- * [TvSourcePanel] over the page. Cast and More like this wait below the fold.
+ * TV title page, two columns over a full-bleed backdrop (docs/DECISIONS.md 2026-11-29). Left: logo, one facts line, three
+ * lines of story, the actions (labels inside the buttons) and the cast as portrait cards. Right, in a glass panel: a
+ * film's sources with a language drop-down and addon tabs ([TvSourcesColumn]), or a show's season tabs and episodes,
+ * where OK on an episode puts its sources in the same panel (Back returns). More like this waits below the fold as a grid.
  *
  * [onPlay] is unused: nothing on this page leaves for the Sources page any more (`Dest.Sources` stays for deep links and the phone).
  */
@@ -150,6 +155,7 @@ fun TvTitle(ref: TitleRef, initialSeason: Int? = null, onPlay: (season: Int?, ep
 /** The source panel's job: the episode it is open for, and whether OK downloads (from an episode's options) instead of playing. */
 private data class PanelFor(val episode: Episode?, val download: Boolean)
 
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun TvTitleBody(d: TitleDetails, initialSeason: Int?, onOpen: (TitleSummary) -> Unit, onOpenDest: (Dest) -> Unit) {
     val context = LocalContext.current
@@ -234,16 +240,13 @@ private fun TvTitleBody(d: TitleDetails, initialSeason: Int?, onOpen: (TitleSumm
         )
     }
 
+    // ◄ from the sources (on the All tab) lands on the page's first action.
+    val actionsFocus = remember { FocusRequester() }
     Box(Modifier.fillMaxSize()) {
         TvColumnGlide(reveal = RowReveal) {
-            // Under the source panel the page is only to look at: semantics say so (a modal's background is disabled).
-            LazyColumn(
-                // And the remote can't move into it: a press made while the panel had lost focus used to land here.
-                Modifier.fillMaxSize().then(
-                    if (panel != null) Modifier.semantics { disabled() }.focusProperties { onEnter = { cancelFocusChange() } }.focusGroup() else Modifier,
-                ),
-                state = listState, verticalArrangement = Arrangement.spacedBy(Tokens.Space.l),
-            ) {
+            // Loaded here, not inside the list: the grid needs its titles when the list is built.
+            val franchise = com.kirtanya.reel.ui.title.rememberFranchise(d)
+            LazyColumn(Modifier.fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(Tokens.Space.l)) {
                 item(key = "hero", contentType = "hero") {
                     // Back up from the rows below: the whole top section shows again. Gliding once on focus entry wasn't enough on the
                     // TV: the focused row's own bring-into-view scroll could land after the glide and leave the page stuck part-way
@@ -259,95 +262,111 @@ private fun TvTitleBody(d: TitleDetails, initialSeason: Int?, onOpen: (TitleSumm
                                 }
                             }
                     }
-                    Box(
-                        Modifier.fillParentMaxSize().onFocusChanged { f -> heroFocused = f.hasFocus },
-                    ) {
-                        Backdrop(
-                            shownStill?.let { TmdbImages.still(it, "w780") } ?: heroBackdrops(d).firstOrNull(),
-                            Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(0.5f),
-                        )
-                        Column(
-                            Modifier.fillMaxHeight().fillMaxWidth(0.5f).padding(start = side - INSET, end = Tokens.Space.l, top = Tokens.Space.tvSafeV, bottom = Tokens.Space.tvSafeV),
-                        ) {
-                            Column(Modifier.padding(start = INSET), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
-                                TitleLogo(d.logoPath, d.summary.title, Tokens.Type.hero, LOGO_WIDTH, LOGO_HEIGHT, textMaxLines = 2)
-                                // One line: ★ rating · year · runtime or seasons · certificate · genres.
-                                MetaLine(d.summary.rating, detailsParts(d) + listOfNotNull(d.genres.take(2).joinToString(", ").ifBlank { null }), maxLines = 1)
-                                if (com.kirtanya.reel.ui.common.rememberTitleDownloaded(d.summary.ref)) com.kirtanya.reel.ui.common.DownloadedPill()
-                                if (d.summary.overview.isNotBlank()) {
-                                    Text(d.summary.overview, style = Tokens.Type.body, color = Tokens.Colors.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Box(Modifier.fillParentMaxSize().onFocusChanged { f -> heroFocused = f.hasFocus }) {
+                        // Full bleed: the backdrop (the focused episode's still) behind both columns, darkened from the left and the bottom.
+                        RemoteImage(shownStill?.let { TmdbImages.still(it, "w780") } ?: heroBackdrops(d).firstOrNull(), Modifier.fillMaxSize())
+                        HeroScrims(Modifier.matchParentSize())
+                        Row(Modifier.fillMaxSize()) {
+                            Column(
+                                Modifier.fillMaxHeight().weight(LEFT_SHARE).padding(start = side - INSET, end = Tokens.Space.l, top = Tokens.Space.tvSafeV, bottom = Tokens.Space.tvSafeV),
+                                verticalArrangement = Arrangement.spacedBy(Tokens.Space.m),
+                            ) {
+                                Column(Modifier.padding(start = INSET), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
+                                    TitleLogo(d.logoPath, d.summary.title, Tokens.Type.hero, LOGO_WIDTH, LOGO_HEIGHT, textMaxLines = 2)
+                                    // One line: ★ rating · year · runtime or seasons · certificate · genres.
+                                    MetaLine(d.summary.rating, detailsParts(d) + listOfNotNull(d.genres.take(2).joinToString(", ").ifBlank { null }), maxLines = 1)
+                                    if (com.kirtanya.reel.ui.common.rememberTitleDownloaded(d.summary.ref)) com.kirtanya.reel.ui.common.DownloadedPill()
+                                    if (d.summary.overview.isNotBlank()) {
+                                        Text(d.summary.overview, style = Tokens.Type.body, color = Tokens.Colors.textSecondary, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                                    }
                                 }
-                            }
-                            Spacer(Modifier.height(Tokens.Space.m))
-                            // The page's actions, on top: Resume / Play next (shows), Trailer, My list, Watched.
-                            Row(Modifier.focusRestorer(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs), verticalAlignment = Alignment.Top) {
-                                if (isShow) ReelButton(action.label, ::runAction, kind = ButtonKind.Primary, icon = Icons.Rounded.PlayArrow)
-                                // Round icons beside it, so a long "Resume S2 E8 · 30 min left" still fits on the half page.
-                                d.trailer?.let { t -> RoundAction(Icons.Rounded.Movie, "Trailer") { openVideo(context, t) } }
-                                RoundAction(watchlistIcon(saved), if (saved) "In My list" else "My list", toggleSaved)
-                                // Any episodes of any season at once (the picker: tick them, Auto or choose each source).
-                                if (isShow) RoundAction(Icons.Rounded.Download, "Download") { onOpenDest(Dest.DownloadEpisodes(d.summary.ref, season)) }
-                                // The whole film or show (every aired episode).
-                                RoundAction(if (watchedAll) Icons.Rounded.Check else Icons.Rounded.Visibility, if (watchedAll) "Watched" else "Mark watched", toggleWatched)
-                            }
-                            Spacer(Modifier.height(Tokens.Space.s))
-                            if (isShow) {
-                                Series(
-                                    d, season, { season = it }, episodes, { retryEpisodes() }, progress, downloads,
-                                    focusNumber = restoreNumber ?: nextUp?.takeIf { it.season == season }?.episode,
-                                    autoFocus = autoFocus, onAutoFocused = { autoFocus = false }, episodeFocus = episodeFocus,
-                                    onPick = { e -> restoreNumber = e.number; panel = PanelFor(e, download = false) },
-                                    onOptions = { e -> restoreNumber = e.number; options = e },
-                                    onFocusEpisode = { focusedEpisode = it },
-                                    onStepSeason = ::stepSeason,
-                                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                                )
-                            } else {
-                                // A film's own download card, once there is a download (or a failed start) to talk about.
-                                FilmDownload(downloads)
-                                val pick = rememberTvSourcePick(d, null, null, null, null)
-                                TvSourceRows(pick, Modifier.weight(1f).fillMaxWidth(), remember { FocusRequester() }, onPick = pick.play)
-                            }
-                        }
-                    }
-                }
-                // Below the fold, quiet: the people, then more titles.
-                if (d.cast.isNotEmpty()) {
-                    item(key = "cast", contentType = "cast") {
-                        EnterRowAtStart {
-                            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
-                                SectionHeader("Cast", Modifier.padding(horizontal = side))
-                                TvRowPivot(side) {
-                                    LazyRow(Modifier.focusRestorer(), contentPadding = PaddingValues(horizontal = side, vertical = Tokens.Space.s), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
-                                        itemsIndexed(d.cast, key = { i, c -> "$i:${c.id}" }, contentType = { _, _ -> "person" }) { i, c ->
-                                            RingAvatar(
-                                                TmdbImages.profile(c.profilePath), c.name, 60.dp, modifier = Modifier.rowStart(i == 0), sublabel = c.character, placeholder = c.name.take(1), plain = true,
-                                                onClick = { c.id?.let { onOpenDest(Dest.Person(it, c.name)) } },
-                                            )
+                                // The page's actions, labels inside the buttons: Resume / Play next (shows), Trailer, My list, Download, Mark watched.
+                                FlowRow(
+                                    Modifier.padding(start = INSET - Tokens.Space.xxs).focusRestorer(),
+                                    horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+                                ) {
+                                    var first = true
+                                    fun firstMod(): Modifier = if (first) { first = false; Modifier.focusRequester(actionsFocus) } else Modifier
+                                    if (isShow) ReelButton(action.label, ::runAction, firstMod(), kind = ButtonKind.Primary, icon = Icons.Rounded.PlayArrow)
+                                    d.trailer?.let { t -> ReelButton("Trailer", { openVideo(context, t) }, firstMod(), kind = ButtonKind.Glass, icon = Icons.Rounded.Movie) }
+                                    ReelButton(if (saved) "In My list" else "My list", toggleSaved, firstMod(), kind = ButtonKind.Glass, icon = watchlistIcon(saved))
+                                    // Any episodes of any season at once (the picker: tick them, Auto or choose each source).
+                                    if (isShow) ReelButton("Download", { onOpenDest(Dest.DownloadEpisodes(d.summary.ref, season)) }, kind = ButtonKind.Glass, icon = Icons.Rounded.Download)
+                                    // The whole film or show (every aired episode).
+                                    ReelButton(if (watchedAll) "Watched" else "Mark watched", toggleWatched, kind = ButtonKind.Glass, icon = if (watchedAll) Icons.Rounded.Check else Icons.Rounded.Visibility)
+                                }
+                                if (!isShow) FilmDownload(downloads)
+                                if (d.cast.isNotEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
+                                        Text("Cast", style = Tokens.Type.caption, color = Tokens.Colors.textSecondary, modifier = Modifier.padding(start = INSET))
+                                        EnterRowAtStart {
+                                            LazyRow(
+                                                Modifier.focusRestorer(),
+                                                contentPadding = PaddingValues(horizontal = INSET - Tokens.Space.xxs, vertical = Tokens.Space.xxs),
+                                                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+                                            ) {
+                                                itemsIndexed(d.cast, key = { i, c -> "$i:${c.id}" }, contentType = { _, _ -> "person" }) { i, c ->
+                                                    CastCard(c, Modifier.rowStart(i == 0)) { c.id?.let { onOpenDest(Dest.Person(it, c.name)) } }
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
+                            // The right column: a glass panel with the sources (film), or the seasons and episodes (show) and,
+                            // once an episode is picked, its sources in the same place. Focus can't leave it up or right; ◄ goes
+                            // to the actions (rows' own ◄ switches the source tab first).
+                            Box(
+                                Modifier.fillMaxHeight().weight(RIGHT_SHARE)
+                                    .padding(end = Tokens.Space.xl, top = Tokens.Space.tvSafeV, bottom = Tokens.Space.tvSafeV)
+                                    .clip(PANEL_SHAPE).background(Tokens.Colors.surface1.copy(alpha = PANEL_ALPHA))
+                                    .border(Tokens.Size.hairline, Tokens.Colors.hairline, PANEL_SHAPE)
+                                    .focusProperties {
+                                        @Suppress("DEPRECATION")
+                                        exit = { dir ->
+                                            when (dir) {
+                                                FocusDirection.Left -> actionsFocus
+                                                FocusDirection.Right, FocusDirection.Up -> FocusRequester.Cancel
+                                                else -> FocusRequester.Default
+                                            }
+                                        }
+                                    }
+                                    .focusRestorer()
+                                    .focusGroup()
+                                    .padding(vertical = Tokens.Space.m, horizontal = Tokens.Space.xs),
+                            ) {
+                                val p = panel
+                                when {
+                                    p != null -> key(p) { TvSourcesColumn(d, p.episode, p.download, onBack = ::closePanel, modifier = Modifier.fillMaxSize()) }
+                                    isShow -> Series(
+                                        d, season, { season = it }, episodes, { retryEpisodes() }, progress, downloads,
+                                        focusNumber = restoreNumber ?: nextUp?.takeIf { it.season == season }?.episode,
+                                        autoFocus = autoFocus, onAutoFocused = { autoFocus = false }, episodeFocus = episodeFocus,
+                                        onPick = { e -> restoreNumber = e.number; panel = PanelFor(e, download = false) },
+                                        onOptions = { e -> restoreNumber = e.number; options = e },
+                                        onFocusEpisode = { focusedEpisode = it },
+                                        onStepSeason = ::stepSeason,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                    else -> TvSourcesColumn(d, null, download = false, onBack = null, modifier = Modifier.fillMaxSize())
+                                }
+                            }
                         }
                     }
                 }
-                if (d.collection != null) {
-                    item(key = "franchise", contentType = "posters") { EnterRowAtStart { com.kirtanya.reel.ui.title.FranchiseRow(d, side, Tokens.Cinema.posterTv, onOpen, onOpenDest, tv = true) } }
-                }
-                if (d.recommendations.isNotEmpty()) {
-                    item(key = "more", contentType = "posters") { EnterRowAtStart { TvPosterRow("More like this", d.recommendations, side, Tokens.Cinema.posterTv, onOpen) } }
-                }
+                // Below the fold: more titles, as grids.
+                franchise?.let { (name, parts) -> posterGrid(name, parts, side, onOpen) }
+                if (d.recommendations.isNotEmpty()) posterGrid("More like this", d.recommendations, side, onOpen)
                 // Not contentPadding: the first item fills the screen, and padding would shrink it and let the next row peek in.
                 item(key = "end", contentType = "end") { Spacer(Modifier.height(Tokens.Space.tvSafeV)) }
             }
         }
-        panel?.let { p -> TvSourcePanel(d, p.episode, p.download, onClose = ::closePanel) }
     }
 }
 
 /** The left half's content sits this far in from the rows' focus ring, so ring and text line up under the logo. */
 private val INSET = Tokens.Space.m
-private val LOGO_WIDTH = 300.dp
+private val LOGO_WIDTH = 340.dp
 private val LOGO_HEIGHT = 64.dp
 
 /** Under a focused item the page also shows its caption (a cast member's role): scroll that far into view too. */
@@ -362,40 +381,92 @@ private suspend fun LazyListState.glideToTop() {
     else animateScrollToItem(0)
 }
 
-/**
- * The right half: the backdrop, cropped, with one baked scrim on its left edge so it melts into the canvas.
- * Static: nothing animates here (docs/SMOOTH_UI_PLAN.md §2).
- */
-@Composable
-private fun Backdrop(url: String?, modifier: Modifier) {
-    Box(modifier) {
-        RemoteImage(url, Modifier.fillMaxSize())
-        EdgeScrim(Modifier.align(Alignment.CenterStart).fillMaxHeight().width(SCRIM_WIDTH))
-    }
-}
-
-private val SCRIM_WIDTH = 240.dp
+/** The left column's share of the width; the sources panel takes the rest. */
+private const val LEFT_SHARE = 548f
+private const val RIGHT_SHARE = 572f
+private val PANEL_SHAPE = RoundedCornerShape(Tokens.Radius.l)
+/** The panel is glass: the backdrop shows faintly through, the rows stay readable. */
+private const val PANEL_ALPHA = 0.78f
 
 /**
- * Canvas fading to clear, left to right, baked once into a tiny bitmap (a few dozen pixels wide, one pixel tall) and
- * stretched: a gradient shader over half the screen costs the TV's GPU on every frame, a stretched texture almost nothing
- * (the same trick as `HeroScrims`, which also fades the bottom and so can't be used here).
+ * The backdrop's two shades, each baked once into a tiny bitmap and stretched: canvas from the left (strong under the
+ * text, light over the panel side) and from the bottom. A gradient shader over the whole screen costs the TV's GPU on
+ * every frame; a stretched texture almost nothing (same trick as `HeroScrims` on Home). Static: nothing animates.
  */
 @Composable
-private fun EdgeScrim(modifier: Modifier) {
+private fun HeroScrims(modifier: Modifier) {
     val canvas = Tokens.Colors.canvas
     Box(
         modifier.drawWithCache {
-            val w = (size.width / 6f).toInt().coerceAtLeast(1)
-            val bitmap = androidx.compose.ui.graphics.ImageBitmap(w, 1)
-            androidx.compose.ui.graphics.drawscope.CanvasDrawScope().draw(this, layoutDirection, androidx.compose.ui.graphics.Canvas(bitmap), Size(w.toFloat(), 1f)) {
-                drawRect(Brush.horizontalGradient(0f to canvas, 0.35f to canvas.copy(alpha = 0.7f), 1f to Color.Transparent))
+            fun bake(w: Int, h: Int, brush: Brush): androidx.compose.ui.graphics.ImageBitmap {
+                val bitmap = androidx.compose.ui.graphics.ImageBitmap(w, h)
+                androidx.compose.ui.graphics.drawscope.CanvasDrawScope().draw(this, layoutDirection, androidx.compose.ui.graphics.Canvas(bitmap), Size(w.toFloat(), h.toFloat())) {
+                    drawRect(brush)
+                }
+                return bitmap
             }
+            val across = bake((size.width / 8f).toInt().coerceAtLeast(1), 1, Brush.horizontalGradient(0f to canvas.copy(alpha = 0.92f), 0.45f to canvas.copy(alpha = 0.78f), 1f to canvas.copy(alpha = 0.25f)))
+            val up = bake(1, (size.height / 8f).toInt().coerceAtLeast(1), Brush.verticalGradient(0.55f to Color.Transparent, 1f to canvas))
             onDrawBehind {
-                drawImage(bitmap, dstSize = IntSize(size.width.toInt(), size.height.toInt()), filterQuality = androidx.compose.ui.graphics.FilterQuality.Low)
+                val all = IntSize(size.width.toInt(), size.height.toInt())
+                drawImage(across, dstSize = all, filterQuality = androidx.compose.ui.graphics.FilterQuality.Low)
+                drawImage(up, dstSize = all, filterQuality = androidx.compose.ui.graphics.FilterQuality.Low)
             }
         },
     )
+}
+
+private val CAST_WIDTH = 128.dp
+private val CAST_HEIGHT = 184.dp
+private val CAST_SHAPE = RoundedCornerShape(Tokens.Radius.m)
+
+/** A cast member as a portrait card: the photo (or the initial), name and role over a shade at the bottom; OK opens the person. */
+@Composable
+private fun CastCard(c: com.kirtanya.reel.core.tmdb.CastMember, modifier: Modifier, onClick: () -> Unit) {
+    val canvas = Tokens.Colors.canvas
+    Box(
+        modifier.size(CAST_WIDTH, CAST_HEIGHT).focusCard(shape = CAST_SHAPE, onClick = onClick)
+            .clip(CAST_SHAPE).background(Tokens.Colors.surface2)
+            .semantics { contentDescription = listOfNotNull(c.name, c.character).joinToString(", ") },
+    ) {
+        if (c.profilePath != null) RemoteImage(TmdbImages.profile(c.profilePath), Modifier.fillMaxSize())
+        else Text(c.name.take(1), Modifier.align(Alignment.Center), style = Tokens.Type.hero, color = Tokens.Colors.textSecondary)
+        Column(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                .drawBehind { drawRect(Brush.verticalGradient(0f to Color.Transparent, 0.45f to canvas.copy(alpha = 0.75f), 1f to canvas.copy(alpha = 0.92f))) }
+                .padding(start = Tokens.Space.xs, end = Tokens.Space.xs, top = Tokens.Space.l, bottom = Tokens.Space.xs),
+        ) {
+            Text(c.name, style = Tokens.Type.label, color = Tokens.Colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            c.character?.takeIf { it.isNotBlank() }?.let { Text(it, style = Tokens.Type.caption, color = Tokens.Colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+    }
+}
+
+/** Titles per grid row: as many 112 dp posters as fit between the safe edges (960 − 2 × 48 dp → 6). */
+private const val GRID_COLUMNS = 6
+
+/**
+ * A heading and poster rows under it, each row its own list item so the page scrolls a row at a time; the focused
+ * title is named beside the heading.
+ */
+private fun androidx.compose.foundation.lazy.LazyListScope.posterGrid(title: String, items: List<TitleSummary>, side: Dp, onOpen: (TitleSummary) -> Unit) {
+    val focused = mutableStateOf<TitleSummary?>(null)
+    item(key = "grid-head:$title", contentType = "grid-head") {
+        Row(Modifier.padding(horizontal = side).height(Tokens.Size.button), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l)) {
+            Text(title, style = Tokens.Type.heading, color = Tokens.Colors.text, maxLines = 1)
+            FocusedName(focused, Modifier.weight(1f))
+        }
+    }
+    val rows = items.chunked(GRID_COLUMNS)
+    rows.forEachIndexed { r, row ->
+        item(key = "grid:$title:$r", contentType = "grid-row") {
+            Row(Modifier.padding(horizontal = side), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
+                row.forEach { t ->
+                    com.kirtanya.reel.ui.common.PosterCard(t, Tokens.Cinema.posterTv, onClick = { onOpen(t) }, showText = false, onFocus = { focused.value = t })
+                }
+            }
+        }
+    }
 }
 
 // ─── Series: season tabs and the episode list ─────────────────────────────────────────────────
@@ -428,9 +499,14 @@ private fun Series(
     val next = d.seasons.getOrNull(d.seasons.indexOfFirst { it.number == season } + 1)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
-            LazyRow(Modifier.weight(1f, fill = false).focusRestorer(), state = tabs, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
-                itemsIndexed(d.seasons, key = { _, s -> s.number }, contentType = { _, _ -> "tab" }) { _, s ->
-                    TvTab(s.name, null, selected = s.number == season) { onSeason(s.number) }
+            // ▲ from the episodes always lands on the season they belong to (the selected tab), not the tab above.
+            Box(Modifier.weight(1f, fill = false)) {
+                EnterRowAtStart(always = true, bringIn = { d.seasons.indexOfFirst { it.number == season }.takeIf { it >= 0 }?.let { tabs.scrollToItem(it) } }) {
+                    LazyRow(state = tabs, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
+                        itemsIndexed(d.seasons, key = { _, s -> s.number }, contentType = { _, _ -> "tab" }) { _, s ->
+                            TvTab(s.name, null, selected = s.number == season, modifier = Modifier.rowStart(s.number == season)) { onSeason(s.number) }
+                        }
+                    }
                 }
             }
             // How far into this season you are: "2 of 8 watched".
@@ -567,33 +643,6 @@ private fun FilmDownload(downloads: TitleDownloads) {
         state, downloads.nameOf(null, null), { downloads.perform(it, null, null) },
         Modifier.padding(horizontal = INSET).padding(bottom = Tokens.Space.s), playHere = true,
     )
-}
-
-/**
- * A round action beside the title page's main button (Trailer, My list, Watched) with its name underneath, so it's
- * clear what each icon does; the ring is the focus, and the name turns white with it. Names under (not beside) the
- * icons keep the row narrow enough for a long "Resume S2 E8 · 30 min left" on the half page.
- */
-@Composable
-private fun RoundAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(Tokens.Radius.pill)
-    var focused by remember { mutableStateOf(false) }
-    Column(Modifier.widthIn(min = Tokens.Size.button), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            Modifier.size(Tokens.Size.button).clip(shape).background(Tokens.Colors.surface2)
-                .onFocusChanged { focused = it.isFocused }
-                .focusCard(shape = shape, onClick = onClick)
-                .semantics { contentDescription = label },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, null, tint = Tokens.Colors.text, modifier = Modifier.size(20.dp))
-        }
-        Spacer(Modifier.height(Tokens.Space.xs))
-        Text(
-            label, style = Tokens.Type.caption, maxLines = 1,
-            color = if (focused) Tokens.Colors.text else Tokens.Colors.textSecondary,
-        )
-    }
 }
 
 /** "Season 3  →" after a season's last episode: OK opens that season's tab, focus on its first episode. */
