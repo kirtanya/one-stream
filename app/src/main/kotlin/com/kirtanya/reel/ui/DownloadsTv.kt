@@ -598,6 +598,8 @@ private fun Buttons(focus: TvListFocus, key: String, content: @Composable () -> 
         Modifier.padding(top = Tokens.Space.s).pullLeft(Tokens.Size.focusBorder + Tokens.Size.focusGap, Tokens.Space.s)
             .focusRequester(focus.requester(key)).focusGroup(),
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+        // The pills carry a focus-ring gap the round buttons don't: centre them on one line instead of top-aligning.
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         // Compact on TV: 24 dp, no touch minimum (the remote needs none).
         androidx.compose.runtime.CompositionLocalProvider(
