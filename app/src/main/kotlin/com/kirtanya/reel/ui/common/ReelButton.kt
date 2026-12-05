@@ -60,6 +60,7 @@ fun ReelButton(
     // TV: the focused button, whatever its kind, turns solid accent (white) with a ring a little
     // outside it, like the big streaming apps; a ring drawn on the button itself vanishes on a white one.
     val tv = LocalIsTv.current
+    val compact = LocalCompactButtons.current
     val lit = tv && focused
     // TV: a focused button is where a "More" options panel opens (see FocusAnchor); keep its layout, record it while focused.
     val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
@@ -72,7 +73,7 @@ fun ReelButton(
     }
     Row(
         modifier = modifier
-            .minimumInteractiveComponentSize()
+            .then(if (compact) Modifier else Modifier.minimumInteractiveComponentSize())
             .then(if (enabled) Modifier else Modifier.alpha(0.38f))
             .then(if (tv) Modifier.border(Tokens.Size.focusBorder, if (focused) Tokens.Colors.text else Color.Transparent, shape).padding(Tokens.Size.focusGap) else Modifier)
             .clip(shape)
@@ -103,17 +104,17 @@ fun ReelButton(
             .okGuard()
             // TV: no grey focus wash from the ripple (focus is the white fill and the ring).
             .clickable(interactionSource = interaction, indication = if (tv) null else ripple(), enabled = enabled, onClick = onClick)
-            .heightIn(min = if (large) Tokens.Size.buttonLarge else Tokens.Size.button)
+            .heightIn(min = if (compact) Tokens.Size.buttonCompact else if (large) Tokens.Size.buttonLarge else Tokens.Size.button)
             .padding(
-                start = if (icon != null && text.isNotEmpty()) Tokens.Space.m else Tokens.Space.l,
-                end = if (text.isEmpty()) Tokens.Space.m else Tokens.Space.l,
-                top = Tokens.Space.xs,
-                bottom = Tokens.Space.xs,
+                start = if (compact) Tokens.Space.s else if (icon != null && text.isNotEmpty()) Tokens.Space.m else Tokens.Space.l,
+                end = if (compact) Tokens.Space.m else if (text.isEmpty()) Tokens.Space.m else Tokens.Space.l,
+                top = if (compact) 0.dp else Tokens.Space.xs,
+                bottom = if (compact) 0.dp else Tokens.Space.xs,
             ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) Tokens.Space.xs else Tokens.Space.s, Alignment.CenterHorizontally),
     ) {
-        if (icon != null) Icon(icon, contentDescription = text.ifEmpty { null }, tint = fg, modifier = Modifier.size(18.dp))
-        if (text.isNotEmpty()) Text(text, style = Tokens.Type.label, color = fg, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        if (icon != null) Icon(icon, contentDescription = text.ifEmpty { null }, tint = fg, modifier = Modifier.size(if (compact) 14.dp else 18.dp))
+        if (text.isNotEmpty()) Text(text, style = if (compact) Tokens.Type.caption else Tokens.Type.label, color = fg, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }

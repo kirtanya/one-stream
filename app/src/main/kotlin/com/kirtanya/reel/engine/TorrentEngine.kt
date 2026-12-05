@@ -868,7 +868,12 @@ class TorrentEngine(private val context: Context) {
      * If the start doesn't complete (Back during "Finding peers…", no metadata), the torrent is
      * cleaned up instead of downloading on in the background.
      */
-    suspend fun startStream(magnet: String, fileIdx: Int?, filenameHint: String?, tapMs: Long = EngineStats.now()): StreamInfo {
+    suspend fun startStream(magnet: String, fileIdx: Int?, filenameHint: String?, tapMs: Long = EngineStats.now()): StreamInfo =
+        // The player calls this from the main thread; finding and waking the torrent waits on libtorrent's network
+        // thread, which froze the app on the TV (R4 report 20261202-231005).
+        withContext(Dispatchers.IO) { startStreamOffMain(magnet, fileIdx, filenameHint, tapMs) }
+
+    private suspend fun startStreamOffMain(magnet: String, fileIdx: Int?, filenameHint: String?, tapMs: Long): StreamInfo {
         val hash = Magnet.parse(magnet)?.infoHash ?: throw EngineException("That isn't a valid magnet link")
         // A finished or half-done download whose USB disk is away: say so, never fetch it again into the cache (§24.5).
         if (waiting.contains(hash)) throw EngineException(DownloadPlacement.UNPLUGGED)
@@ -944,22 +949,28 @@ class TorrentEngine(private val context: Context) {
      */
     fun suspendStream(hash: String, owner: StreamInfo?) {
         if (owner == null) return
-        synchronized(streamLock) {
-            streams[hash]?.takeIf { it.info === owner }?.let { it.background = true }
-            streamHandleIfOwned(hash, owner)?.pause()
+        streams[hash]?.takeIf { it.info === owner }?.let { it.background = true }
+        // Main thread (player onStop): the libtorrent half goes to the control thread, see [stopStream].
+        controls.post("suspendStream") {
+            synchronized(streamLock) {
+                if (streams[hash]?.takeIf { it.info === owner }?.background != true) return@post
+                streamHandleIfOwned(hash, owner)?.pause()
+            }
         }
     }
 
     /** The player is visible again: carry on fetching. */
     fun resumeStream(hash: String, owner: StreamInfo?) {
         if (owner == null) return
-        val s = synchronized(streamLock) {
-            streams[hash]?.takeIf { it.info === owner }?.also { st ->
-                st.background = false
+        val s = streams[hash]?.takeIf { it.info === owner } ?: return
+        s.background = false
+        controls.post("resumeStream") {
+            synchronized(streamLock) {
+                if (streams[hash]?.takeIf { it.info === owner }?.background != false) return@post
                 streamHandleIfOwned(hash, owner)?.resume()
             }
+            kick(s, immediate = true)
         }
-        s?.let { kick(it, immediate = true) }
     }
 
     /** Has an external player read [owner]'s stream recently (a request open now, or within [windowMs])? */
@@ -996,16 +1007,28 @@ class TorrentEngine(private val context: Context) {
      */
     fun stopStream(hash: String, owner: StreamInfo? = null) {
         val stream: ActiveStream
+        // Called from the player's onDestroy on the main thread: only map bookkeeping here. Finding the torrent
+        // and pausing it talk to libtorrent's network thread, which on the TV can sit seconds behind USB disk
+        // writes; done here they froze the app on every player close (R4 reports 20261203-021255, 20261205-020455).
         synchronized(streamLock) {
             stream = streams[hash] ?: return
             if (owner != null && stream.info !== owner) return
             if (!streams.remove(hash, stream)) return
             release(stream, StreamGoneException("This stream stopped"))
             metas[hash]?.let { saveMeta(it.copy(lastStoppedAt = System.currentTimeMillis())) }
+        }
+        Log.i(TAG, "stream stopped ${stream.info.file.name}")
+        controls.post("stopStream") { parkStopped(hash, stream) }
+    }
+
+    /** The libtorrent half of [stopStream], on the control thread. */
+    private fun parkStopped(hash: String, stream: ActiveStream) {
+        if (starting.containsKey(hash) || streams.containsKey(hash)) return
+        val h = find(hash) ?: return
+        synchronized(streamLock) {
             // Another player is starting this torrent (next episode of a season pack): leave it running.
             if (starting.containsKey(hash) || streams.containsKey(hash)) return
             EngineStats.end(hash)
-            val h = find(hash) ?: return
             val meta = metas[hash]
             if (meta?.mode == TorrentMode.STREAM) {
                 h.pause()
@@ -1016,7 +1039,6 @@ class TorrentEngine(private val context: Context) {
                 if (meta.cachePending) metas[hash]?.let { cacheInternal(h, it) }
             }
         }
-        Log.i(TAG, "stream stopped ${stream.info.file.name}")
         // A download played outside the overnight window goes back to waiting; the cap may lift.
         kickRules()
         // The first stop after a while also refreshes the saved DHT table.
@@ -1967,7 +1989,7 @@ class TorrentEngine(private val context: Context) {
             progress = if (meta.lastWanted > 0) (meta.lastDone.toFloat() / meta.lastWanted).coerceIn(0f, 1f) else 0f,
             wantedBytes = meta.lastWanted, doneBytes = meta.lastDone, downBps = 0, upBps = 0, peers = 0, seeds = 0,
             hasMetadata = meta.lastWanted > 0, savePath = meta.savePath.orEmpty(),
-            fileIndex = meta.streamFileIndex ?: meta.wantedFiles.singleOrNull(),
+            fileIndex = meta.streamFileIndex ?: meta.wantedFiles.singleOrNull(), addedAt = meta.addedAt,
             userPaused = meta.userPaused, notice = DownloadPlacement.UNPLUGGED, onUsb = true, waitingForDisk = true,
         )
     }
@@ -2005,7 +2027,7 @@ class TorrentEngine(private val context: Context) {
                 savePath = savePath,
                 error = errors[hash] ?: meta.blocked,
                 stalledForSec = stalled,
-                fileIndex = meta.streamFileIndex ?: meta.wantedFiles.singleOrNull(),
+                fileIndex = meta.streamFileIndex ?: meta.wantedFiles.singleOrNull(), addedAt = meta.addedAt,
                 userPaused = meta.userPaused,
                 streaming = streams.containsKey(hash),
                 waitingForNight = meta.pausedForNight && !meta.userPaused,

@@ -162,6 +162,8 @@ object Tokens {
         val iconButton = 40.dp
         val button = 40.dp
         val buttonLarge = 48.dp
+        /** TV list rows (Downloads): compact buttons; the remote needs no touch area. */
+        val buttonCompact = 24.dp
         val progressBar = 4.dp
         val focusBorder = 2.dp
         /** TV buttons: the gap between a focused button and its ring. */

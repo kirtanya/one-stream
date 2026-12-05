@@ -87,16 +87,17 @@ fun Pill(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null,
 /** Round glass icon button (40 dp, 48 dp touch area): on images and in headers. Focus ring on TV. */
 @Composable
 fun GlassIconButton(icon: ImageVector, contentDescription: String?, onClick: () -> Unit, modifier: Modifier = Modifier, badge: Boolean = false) {
+    val compact = LocalCompactButtons.current
     Box(
         modifier
-            .minimumInteractiveComponentSize()
-            .size(Tokens.Size.iconButton)
+            .then(if (compact) Modifier else Modifier.minimumInteractiveComponentSize())
+            .size(if (compact) Tokens.Size.buttonCompact else Tokens.Size.iconButton)
             .focusCard(shape = CircleShape, onClick = onClick)
             .background(Tokens.Colors.glass)
             .border(Tokens.Size.hairline, Tokens.Colors.hairlineStrong, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription, tint = Tokens.Colors.text, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription, tint = Tokens.Colors.text, modifier = Modifier.size(if (compact) 14.dp else 20.dp))
         if (badge) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(8.dp).clip(CircleShape).background(Tokens.Colors.danger))
     }
 }

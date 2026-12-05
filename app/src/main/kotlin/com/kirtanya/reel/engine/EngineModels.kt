@@ -44,6 +44,8 @@ data class TorrentSnapshot(
     val http: Boolean = false,
     /** The debrid service had not cached the file yet: nothing was kept; [error] is the plain line, Retry and Change source show (§25.4). */
     val notReady: Boolean = false,
+    /** When it was first added (newest first on the Downloads page). */
+    val addedAt: Long = 0,
 ) {
     val etaSec: Long? get() =
         if (downBps <= 0 || wantedBytes <= doneBytes) null else (wantedBytes - doneBytes) / downBps

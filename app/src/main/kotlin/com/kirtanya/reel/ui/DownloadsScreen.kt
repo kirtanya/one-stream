@@ -89,6 +89,7 @@ private typealias DownloadFilter = com.kirtanya.reel.core.library.LibraryFilter
 
 internal fun TorrentSnapshot.facts() = com.kirtanya.reel.core.library.LibraryFacts(
     kept = mode == TorrentMode.DOWNLOAD, finished = phase == TorrentPhase.FINISHED || phase == TorrentPhase.SEEDING, streaming = streaming,
+    addedAt = addedAt,
 )
 
 /**

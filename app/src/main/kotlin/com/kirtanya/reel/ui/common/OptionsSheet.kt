@@ -84,6 +84,12 @@ import kotlinx.coroutines.launch
 /** True under the TV root (TvApp): sheets become a side panel driven by the remote. */
 val LocalIsTv = staticCompositionLocalOf { false }
 
+/**
+ * TV list rows (Downloads) set this: [ReelButton] and [GlassIconButton] inside draw 24 dp with 14 dp icons and caption text and drop the
+ * 48 dp touch minimum (a remote has no touch area to protect). The user asked for smaller row buttons, 2026-12-05.
+ */
+val LocalCompactButtons = staticCompositionLocalOf { false }
+
 /** One row of an options sheet. */
 data class OptionAction(
     val icon: ImageVector,

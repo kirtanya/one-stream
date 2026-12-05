@@ -8,7 +8,7 @@ package com.kirtanya.reel.core.library
 enum class LibraryFilter(val label: String) { ALL("All"), DOWNLOADING("Downloading"), KEPT("Kept"), HOME("Home disk") }
 
 /** What the list needs to know about one entry. */
-data class LibraryFacts(val kept: Boolean, val finished: Boolean, val streaming: Boolean = false)
+data class LibraryFacts(val kept: Boolean, val finished: Boolean, val streaming: Boolean = false, val addedAt: Long = 0)
 
 object LibraryList {
     fun matches(f: LibraryFacts, filter: LibraryFilter): Boolean = when (filter) {
@@ -20,11 +20,12 @@ object LibraryList {
     }
 
     /**
-     * The order on screen: what is downloading first, then what is playing right now, then everything else in the
-     * engine's own order (stable, so rows don't jump as numbers change).
+     * The order on screen: what is downloading first, then what is playing right now, then everything else; inside
+     * each, newest added first (the user asked, 2026-12-05). The engine's own order came from libtorrent and changed
+     * after a restart. Added time never changes, so rows don't jump as numbers change; ties keep the given order.
      */
     fun <T> order(items: List<T>, facts: (T) -> LibraryFacts): List<T> =
-        items.withIndex().sortedWith(compareBy({ rank(facts(it.value)) }, { it.index })).map { it.value }
+        items.withIndex().sortedWith(compareBy({ rank(facts(it.value)) }, { -facts(it.value).addedAt }, { it.index })).map { it.value }
 
     private fun rank(f: LibraryFacts) = when {
         f.kept && !f.finished -> 0

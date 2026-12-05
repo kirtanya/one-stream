@@ -33,6 +33,14 @@ class LibraryListTest {
         assertEquals(listOf("c", "f", "d", "a", "b", "e"), LibraryList.order(items) { it.second }.map { it.first })
     }
 
+    @Test fun newestAddedFirstInsideEachGroup() {
+        val items = listOf(
+            "old" to played.copy(addedAt = 100), "new" to played.copy(addedAt = 300), "mid" to played.copy(addedAt = 200),
+            "dlOld" to downloading.copy(addedAt = 50), "dlNew" to downloading.copy(addedAt = 400),
+        )
+        assertEquals(listOf("dlNew", "dlOld", "new", "mid", "old"), LibraryList.order(items) { it.second }.map { it.first })
+    }
+
     @Test fun copy() {
         assertEquals("Played recently · 1.2 GB · not kept", LibraryList.notKeptLine("1.2 GB"))
         assertEquals("Played recently · not kept", LibraryList.notKeptLine(null))

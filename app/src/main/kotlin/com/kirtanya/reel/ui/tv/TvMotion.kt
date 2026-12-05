@@ -9,7 +9,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.Dp
+import kotlinx.coroutines.launch
 
 /** The TV motion numbers (docs/SMOOTH_UI_PLAN.md §3) live in [Tokens.Motion]; this short name reads better here. */
 internal typealias TvMotion = com.kirtanya.reel.ui.theme.Tokens.Motion
@@ -61,4 +67,15 @@ internal fun TvRowPivot(start: Dp, content: @Composable () -> Unit) {
     val px = with(LocalDensity.current) { start.toPx() }
     val spec = remember(px) { RowPivotSpec(px) }
     CompositionLocalProvider(LocalBringIntoViewSpec provides spec, content = content)
+}
+
+/**
+ * A list row whose focus sits on one of its buttons: when the remote enters it, show the WHOLE row, not just that
+ * button. The button strip is at the bottom of a TV Downloads row; going back up, the glide only brought the strip to the
+ * list's top edge, so the row's picture and title stayed cut off (TvDownloadsScrollTest).
+ */
+internal fun Modifier.revealWholeOnFocus(): Modifier = composed {
+    val requester = remember { BringIntoViewRequester() }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    bringIntoViewRequester(requester).onFocusChanged { if (it.hasFocus) scope.launch { requester.bringIntoView() } }
 }

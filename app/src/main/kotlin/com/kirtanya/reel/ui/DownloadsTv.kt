@@ -94,6 +94,7 @@ import com.kirtanya.reel.ui.common.ReelButton
 import com.kirtanya.reel.ui.common.RemoteImage
 import com.kirtanya.reel.ui.common.RequestFocusOnce
 import com.kirtanya.reel.ui.nav.Dest
+import com.kirtanya.reel.ui.tv.revealWholeOnFocus
 import com.kirtanya.reel.ui.theme.Tokens
 import kotlinx.coroutines.delay
 
@@ -597,7 +598,13 @@ private fun Buttons(focus: TvListFocus, key: String, content: @Composable () -> 
         Modifier.padding(top = Tokens.Space.s).pullLeft(Tokens.Size.focusBorder + Tokens.Size.focusGap, Tokens.Space.s)
             .focusRequester(focus.requester(key)).focusGroup(),
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
-    ) { content() }
+    ) {
+        // Compact on TV: 24 dp, no touch minimum (the remote needs none).
+        androidx.compose.runtime.CompositionLocalProvider(
+            com.kirtanya.reel.ui.common.LocalCompactButtons provides true,
+            androidx.compose.material3.LocalMinimumInteractiveComponentSize provides Dp.Unspecified,
+        ) { content() }
+    }
 }
 
 /**
@@ -634,7 +641,7 @@ private fun TvRow(
     val inFlow = state == RowState.DOWNLOADING || state == RowState.PAUSED || state == RowState.ERROR || state == RowState.WAITING
     Row(
         modifier.fillMaxWidth().then(if (indent) Modifier.padding(start = Tokens.Space.xl) else Modifier)
-            .onFocusChanged { focused = it.hasFocus; if (it.hasFocus) focus.current = t.infoHash }
+            .revealWholeOnFocus().onFocusChanged { focused = it.hasFocus; if (it.hasFocus) focus.current = t.infoHash }
             .clip(RoundedCornerShape(Tokens.Radius.l)).background(rowBackground(focused)).padding(Tokens.Space.m),
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l), verticalAlignment = Alignment.Top,
     ) {
@@ -694,7 +701,7 @@ private fun TvGroupRow(
     val progress = if (wanted > 0) items.sumOf { it.doneBytes }.toFloat() / wanted else items.map { it.progress }.average().toFloat()
     val summary = DownloadColumns.groupSummary(show.seasons.map { it.number }, items.size)
     Row(
-        modifier.fillMaxWidth()
+        modifier.fillMaxWidth().revealWholeOnFocus()
             .onFocusChanged { focused = it.hasFocus; if (it.hasFocus) focus.current = show.key }
             .clip(RoundedCornerShape(Tokens.Radius.l)).background(rowBackground(focused)).padding(Tokens.Space.m),
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l), verticalAlignment = Alignment.Top,

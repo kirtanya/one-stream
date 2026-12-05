@@ -443,6 +443,7 @@ class HttpDownloader(private val app: ReelApp) {
             seeds = 0,
             hasMetadata = true,
             savePath = File(d.baseDir, d.id).path,
+            addedAt = d.createdAt,
             error = if (d.state == HttpState.FAILED || d.state == HttpState.NOT_READY) d.error else null,
             userPaused = d.state == HttpState.PAUSED,
             notice = when (d.state) {
