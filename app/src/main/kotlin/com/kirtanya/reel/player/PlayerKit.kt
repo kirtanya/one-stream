@@ -462,6 +462,58 @@ internal const val PIP_ROW = "Picture in picture"
  * Settings panel (subtitles, audio, speed, extras), two levels: a list of settings, each opening its
  * choices. Built into [panel]; the caller places and shows it.
  */
+/**
+ * The pill behind a [SettingsPanel] tab: [pillH] tall (never taller than the view), centred in it, fully round.
+ * Selected = a 24 × 3 dp bar near the pill's bottom (like `TvTab`'s underline); focused / pressed = the faint
+ * row fill, focused also a 2 dp white ring on the pill's edge.
+ */
+internal class PillTabDrawable(context: Context, private val pillH: Float) : android.graphics.drawable.Drawable() {
+    private val ringW = context.dp(2).toFloat()
+    private val barW = context.dp(24).toFloat()
+    private val barH = context.dp(3).toFloat()
+    private val context4 = context.dp(4).toFloat()
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = PlayerColors.ROW_HIGHLIGHT }
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = ringW; color = PlayerColors.FOREGROUND }
+    private val bar = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = PlayerColors.FOREGROUND }
+    private val r = RectF()
+    private var focused = false
+    private var pressed = false
+    var selected = false
+        set(v) { if (field != v) { field = v; invalidateSelf() } }
+
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        val h = minOf(pillH, b.height().toFloat())
+        r.set(b.left.toFloat(), b.exactCenterY() - h / 2, b.right.toFloat(), b.exactCenterY() + h / 2)
+        val radius = h / 2
+        if (focused || pressed) canvas.drawRoundRect(r, radius, radius, fill)
+        if (focused) {
+            val i = ringW / 2
+            canvas.drawRoundRect(r.left + i, r.top + i, r.right - i, r.bottom - i, radius - i, radius - i, ring)
+        }
+        if (selected) {
+            val cx = r.centerX()
+            // 4 dp clear of the ring's inner edge, so focus + selected never touch.
+            val bottom = r.bottom - ringW - context4
+            canvas.drawRoundRect(cx - barW / 2, bottom - barH, cx + barW / 2, bottom, barH / 2, barH / 2, bar)
+        }
+    }
+
+    override fun isStateful() = true
+    override fun onStateChange(state: IntArray): Boolean {
+        val f = android.R.attr.state_focused in state
+        val p = android.R.attr.state_pressed in state
+        if (f == focused && p == pressed) return false
+        focused = f; pressed = p
+        invalidateSelf()
+        return true
+    }
+    override fun setAlpha(alpha: Int) = Unit
+    override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) = Unit
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+}
+
 internal class SettingsPanel(
     private val context: Context,
     private val font: (Boolean) -> Typeface?,
@@ -681,17 +733,8 @@ internal class SettingsPanel(
             setPadding(context.dp(2), context.dp(2), context.dp(2), context.dp(2))
         }
         for ((i, name) in names.withIndex()) {
-            val t = text(14f, medium = true).apply {
-                text = name
-                tag = "tab:$name"
-                gravity = Gravity.CENTER
-                isFocusable = true
-                isClickable = true
-                // Tight on purpose: five tabs (Playback … More) have to fit the 340 dp panel at 14 sp, so none is cut off at the edge.
-                setPadding(context.dp(7), context.dp(8), context.dp(7), context.dp(8))
-                // 48 dp touch area on the phone (design rule 1); the TV panel's rows are 44 dp.
-                minimumHeight = context.dp(minRowDp)
-                minimumWidth = context.dp(48)
+            // Tight on purpose: five tabs (Playback … More) have to fit the 340 dp panel at 14 sp, so none is cut off at the edge.
+            val t = pillTab(name, "tab:$name", padDp = 9).apply {
                 setOnFocusChangeListener { _, has -> if (has && tab != name) selectTab(name) }
                 setOnClickListener { selectTab(name) }
                 setOnKeyListener { _, code, e ->
@@ -707,7 +750,7 @@ internal class SettingsPanel(
                 }
             }
             tabViews[name] = t
-            bar.addView(t, LinearLayout.LayoutParams(-2, -2).apply { if (i > 0) marginStart = context.dp(2) })
+            bar.addView(t, LinearLayout.LayoutParams(-2, -2))
         }
         styleTabs()
         return HorizontalScrollView(context).apply {
@@ -719,15 +762,34 @@ internal class SettingsPanel(
     }
 
     private fun styleTabs() {
-        for ((name, t) in tabViews) {
-            val on = name == tab
-            val fill = if (on) PlayerColors.ROW_HIGHLIGHT else Color.TRANSPARENT
-            t.alpha = if (on) 1f else 0.7f
-            t.background = StateListDrawable().apply {
-                addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply { setColor(fill); cornerRadius = context.dpf(18f); setStroke(context.dp(2), PlayerColors.FOREGROUND) })
-                addState(intArrayOf(), GradientDrawable().apply { setColor(fill); cornerRadius = context.dpf(18f) })
-            }
-        }
+        for ((name, t) in tabViews) markPill(t, name == tab)
+    }
+
+    /**
+     * One pill tab (settings tabs, season chips), drawn like the app's own TV tabs (`TvTab`): a 40 dp pill centred in
+     * the 48 dp touch area, no fill when selected but white text and a short bar inside the pill; the others quieter.
+     * Focus (TV) and a finger (phone) add the faint row fill, focus also a 2 dp ring, so focus and selection both read.
+     */
+    private fun pillTab(label: String, key: String, padDp: Int) = text(14f, medium = true).apply {
+        text = label
+        tag = key
+        gravity = Gravity.CENTER
+        isFocusable = true
+        isClickable = true
+        maxLines = 1
+        // The label sits 2 dp above centre so the selected bar under it has room inside the pill.
+        setPadding(context.dp(padDp), 0, context.dp(padDp), context.dp(4))
+        // 40 dp, taller with large text (130 %) so the bar never meets the label; the view holds it, and 48 dp touch
+        // area on the phone (design rule 1; the TV panel's rows are 44 dp).
+        val pill = maxOf(context.dp(40), lineHeight + context.dp(20))
+        minimumHeight = maxOf(context.dp(minRowDp), pill + context.dp(4))
+        minimumWidth = context.dp(48)
+        background = PillTabDrawable(context, pill.toFloat())
+    }
+
+    private fun markPill(t: TextView, selected: Boolean) {
+        t.setTextColor(if (selected) PlayerColors.FOREGROUND else PlayerColors.SECONDARY)
+        (t.background as? PillTabDrawable)?.selected = selected
     }
 
     private fun selectTab(name: String) {
@@ -880,21 +942,8 @@ internal class SettingsPanel(
         }
         var picked: View? = null
         for ((i, c) in page.seasons.withIndex()) {
-            val fill = if (c.selected) PlayerColors.ROW_HIGHLIGHT else Color.TRANSPARENT
-            val t = text(14f, medium = true).apply {
-                text = c.label
-                tag = "season:${c.number}"
-                gravity = Gravity.CENTER
-                isFocusable = true
-                isClickable = true
-                alpha = if (c.selected) 1f else 0.7f
-                setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
-                minimumHeight = context.dp(minRowDp)
-                minimumWidth = context.dp(48)
-                background = StateListDrawable().apply {
-                    addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply { setColor(fill); cornerRadius = context.dpf(18f); setStroke(context.dp(2), PlayerColors.FOREGROUND) })
-                    addState(intArrayOf(), GradientDrawable().apply { setColor(fill); cornerRadius = context.dpf(18f) })
-                }
+            val t = pillTab(c.label, "season:${c.number}", padDp = 12).apply {
+                markPill(this, c.selected)
                 setOnClickListener { if (!c.selected) episodes?.pickSeason(c.number) }
                 setOnKeyListener { _, code, _ ->
                     when (code) {
@@ -907,7 +956,7 @@ internal class SettingsPanel(
                 }
             }
             if (c.selected) picked = t
-            bar.addView(t, LinearLayout.LayoutParams(-2, -2).apply { if (i > 0) marginStart = context.dp(2) })
+            bar.addView(t, LinearLayout.LayoutParams(-2, -2))
         }
         return HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
