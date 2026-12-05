@@ -83,15 +83,18 @@ class PhoneControlsRender {
     @Test @Config(qualifiers = PORT) fun renderPortraitSources() = render("phone_portrait_sources", panel = true, sources = PlayerScenes.Sources.LIST)
     @Test @Config(qualifiers = PORT) fun renderPortraitSourcesEmpty() = render("phone_portrait_sources_empty", panel = true, sources = PlayerScenes.Sources.EMPTY)
     @Test @Config(qualifiers = PORT, fontScale = 1.3f) fun renderPortraitSources130() = render("phone_portrait_sources_130", panel = true, sources = PlayerScenes.Sources.LIST)
+    @Test fun renderPhoneEpisodes() = render("phone_episodes", panel = true, episodes = true)
+    @Test @Config(qualifiers = PORT) fun renderPortraitEpisodes() = render("phone_portrait_episodes", panel = true, episodes = true)
+    @Test @Config(qualifiers = PORT, fontScale = 1.3f) fun renderPortraitEpisodes130() = render("phone_portrait_episodes_130", panel = true, episodes = true)
     @Test @Config(qualifiers = PORT) fun renderPortraitSourcesViaSettings() = render("phone_portrait_sources_via_settings", panel = true, sources = PlayerScenes.Sources.LIST, sourcesViaRow = true)
 
     private fun render(
         name: String, panel: Boolean, next: Boolean = true, scrub: Boolean = false, panelEnd: Boolean = false, file: Boolean = false,
         overlay: PlayerScenes.Overlay? = null, slider: String? = null, edge: Side? = null, audio: Boolean = true, audioPanel: Boolean = false,
-        sources: PlayerScenes.Sources? = null, sourcesViaRow: Boolean = false,
+        sources: PlayerScenes.Sources? = null, sourcesViaRow: Boolean = false, episodes: Boolean = false,
     ) {
         val scene = PlayerScenes.phone(panel, withPlayer = panel, next = next, scrubAtMs = if (scrub) PlayerScenes.SCRUB_MS else null, file = file, panelEnd = panelEnd, overlay = overlay, slider = slider,
-            layout = if (edge != null) PhoneLayout.EDGE else PhoneLayout.CLASSIC, cutout = edge, audio = audio, audioPanel = audioPanel, sources = sources, sourcesViaRow = sourcesViaRow)
+            layout = if (edge != null) PhoneLayout.EDGE else PhoneLayout.CLASSIC, cutout = edge, audio = audio, audioPanel = audioPanel, sources = sources, sourcesViaRow = sourcesViaRow, episodes = episodes)
         scene.root.captureRoboImage("build/outputs/roborazzi/$name.png")
         scene.release()
     }

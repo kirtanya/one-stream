@@ -10,6 +10,16 @@ class PlayerTweaksTest {
         assertEquals(emptyList(), PlayerTweaks().labels())
     }
 
+    @Test fun `quality comes first and is shown with nothing else changed`() {
+        assertEquals(listOf("1080p"), PlayerTweaks(quality = "1080p").labels())
+        assertEquals(listOf("4K HDR", "Stretch", "Speed 1.5×"), PlayerTweaks(quality = "4K HDR", picture = PictureMode.STRETCH, speed = 1.5f).labels())
+    }
+
+    @Test fun `changes leave the quality out`() {
+        assertEquals(emptyList(), PlayerTweaks(quality = "720p").changes())
+        assertEquals(listOf("Dialogue boost"), PlayerTweaks(quality = "720p", dialogueBoost = true).changes())
+    }
+
     @Test fun `every change is listed, picture first`() {
         val t = PlayerTweaks(
             picture = PictureMode.STRETCH, cropPercent = 8f, volumeBoost = 2, dialogueBoost = true,

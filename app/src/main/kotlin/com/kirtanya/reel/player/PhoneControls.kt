@@ -77,6 +77,8 @@ internal class PhoneControls(
     private val canChangeSource: () -> Boolean = { false },
     /** What is changed from the file's defaults (PlayerTweaks.labels): after "Ends at", so a carried-over change is seen. */
     private val tweaks: () -> List<String> = { emptyList() },
+    /** The playing video's quality ("1080p"): first on the meta line, always. */
+    private val quality: () -> String? = { null },
 ) : FrameLayout(activity) {
     private val ctx: Context = activity
     private val main = Handler(Looper.getMainLooper())
@@ -102,6 +104,8 @@ internal class PhoneControls(
     private val nextChip = NextChip(ctx, font(true), phone = true).apply { visibility = GONE }
     private val source = RoundButton(ctx, R.drawable.ic_pl_source, "Change source", BUTTON_DP, ICON_DP).apply { visibility = GONE }
     private val audioBtn = RoundButton(ctx, R.drawable.ic_pl_audio, "Audio track", BUTTON_DP, ICON_DP).apply { visibility = GONE }
+    /** Episodes (series only): the show's seasons and episodes in the panel, to pick another without leaving. */
+    private val episodesBtn = RoundButton(ctx, R.drawable.ic_pl_episodes, "Episodes", BUTTON_DP, ICON_DP).apply { visibility = GONE }
     private val toTv = RoundButton(ctx, R.drawable.ic_pl_tv, "Send to TV", BUTTON_DP, ICON_DP).apply { visibility = GONE }
     private val lock = RoundButton(ctx, R.drawable.ic_pl_lock_open, "Lock controls", BUTTON_DP, ICON_DP)
     private val subs = RoundButton(ctx, R.drawable.ic_pl_subtitles, "Subtitles", BUTTON_DP, ICON_DP)
@@ -139,6 +143,12 @@ internal class PhoneControls(
 
     /** The Change source page of the panel (the source button and the Settings row open it). */
     internal fun setSources(host: SourcePanelHost) { settingsPanel.sources = host }
+
+    /** A series: the Episodes button shows and opens this page. */
+    internal fun setEpisodes(host: EpisodePanelHost) {
+        settingsPanel.episodes = host
+        episodesBtn.visibility = VISIBLE
+    }
 
     /** One skip (Settings → Playback → Skip by): the ± buttons, their numbers and a double-tap. */
     var seekStepMs = 10_000L
@@ -255,6 +265,7 @@ internal class PhoneControls(
         nextChip.setOnClickListener { onNext() }
         source.setOnClickListener { if (settingsPanel.sources != null) openPanel("source") else onChangeSource?.invoke() }
         audioBtn.setOnClickListener { openPanel("audio") }
+        episodesBtn.setOnClickListener { openPanel("episodes") }
         toTv.setOnClickListener { onSendToTv?.invoke() }
         seek.onScrubStart = { touch() }
         // The bubble above the thumb shows the time while scrubbing the bar (no second read-out up top).
@@ -293,7 +304,7 @@ internal class PhoneControls(
         edge.setSafe(if (side == PhoneLayout.Side.LEFT) px else 0, 0, if (side == PhoneLayout.Side.RIGHT) px else 0, 0, side, hole)
     }
 
-    private val rightButtons get() = listOf(source, audioBtn, toTv, lock, subs, tune)
+    private val rightButtons get() = listOf(episodesBtn, source, audioBtn, toTv, lock, subs, tune)
 
     private fun landscape() =
         if (width > 0 && height > 0) width > height
@@ -352,7 +363,7 @@ internal class PhoneControls(
             t.setTextColor(if (t === metaView) PlayerColors.SECONDARY else c)
             t.setShadowLayer(ctx.dpf(1.5f), 0f, ctx.dpf(1f), PlayerColors.CONTROL_SHADOW)
         }
-        for (b in listOf(back, rew, play, ffwd, source, audioBtn, toTv, lock, subs, tune)) {
+        for (b in listOf(back, rew, play, ffwd, episodesBtn, source, audioBtn, toTv, lock, subs, tune)) {
             b.tint(c)
             b.addShadow(PlayerColors.CONTROL_SHADOW)
         }
@@ -498,9 +509,12 @@ internal class PhoneControls(
         elapsed.text = PlayerActivity.formatTime(positionMs)
         remaining.text = "−" + PlayerActivity.formatTime(durationMs - positionMs)
         play.setIcon(if (playing) R.drawable.ic_pl_pause else R.drawable.ic_pl_play)
-        metaView.text = "Ends at 10:42 PM"
+        metaView.text = metaLine("Ends at 10:42 PM")
         showNext(nextLabel())
     }
+
+    /** The video's quality leads (always shown), then when it ends, then what was changed. */
+    private fun metaLine(endsAt: String) = (listOfNotNull(quality(), endsAt) + tweaks()).joinToString(" · ")
 
     /** Renders only: a finger on the seek bar at [positionMs] (thumb, halo and time bubble). */
     internal fun previewScrub(positionMs: Long) {
@@ -564,8 +578,7 @@ internal class PhoneControls(
         val s = p.playbackParameters.speed
         if (d > 0) {
             val left = ((d - p.currentPosition) / s).toLong().coerceAtLeast(0)
-            metaView.text = (listOf("Ends at " + android.text.format.DateFormat.getTimeFormat(ctx).format(java.util.Date(System.currentTimeMillis() + left))) + tweaks())
-                .joinToString(" · ")
+            metaView.text = metaLine("Ends at " + android.text.format.DateFormat.getTimeFormat(ctx).format(java.util.Date(System.currentTimeMillis() + left)))
         }
         showNext(nextLabel())
     }
@@ -829,7 +842,11 @@ internal class PhoneControls(
             val w = MeasureSpec.getSize(widthMeasureSpec)
             val roomy = context.dp(8)
             wrapped = groupWidth(left, 0) + groupWidth(right, 0) > w
-            gap = if (wrapped || groupWidth(left, roomy) + groupWidth(right, roomy) <= w) roomy else 0
+            gap = if (wrapped) {
+                // Each group has a line of its own: shrink the gaps (never the 48 dp buttons) until the longer one fits.
+                val n = maxOf(shown(left).size, shown(right).size)
+                if (n < 2) roomy else minOf(roomy, maxOf(0, (w - n * btn) / (n - 1)))
+            } else if (groupWidth(left, roomy) + groupWidth(right, roomy) <= w) roomy else 0
             val side = context.dp(TITLE_GAP_DP)
             // Wrapped: the title block has the whole width on its own line. Else it sits between the groups where it fits.
             val free = if (wrapped) w else w - groupWidth(left, gap) - groupWidth(right, gap)

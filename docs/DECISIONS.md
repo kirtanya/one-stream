@@ -5,6 +5,13 @@ Newest first. Each entry: date, decision, why, evidence. Add one whenever someth
 
 ---
 
+**2026-12-05 · Episodes inside the player; the video quality is always the first tag**
+- An Episodes button (first in the TV strip and in the phone's right buttons, series only) opens a page in the player's side panel: season chips (only with 2+ seasons), then one text row per episode, "3 · Name" with "52 min · Watched / 12 min left / Airs 19 Dec / Playing". No thumbnails: the panel is 340 dp and text rows reuse the Change source row (`twoLineRow`). Episodes not out yet are shown dimmed and take no pick. Picking the next episode is the Next chip; any other finds a source the same way (`buildNextPlayback` + `pickNextSource`) and opens the Sources page when nothing is found (`core/player/PlayerEpisodes`).
+- Quality tag from the decoded video (`player.videoFormat` width / height / colour transfer / Dolby Vision mime), never from the source's name: the line count is max(short side, long side × 9/16) so a 1920×800 film reads 1080p (`core/player/VideoQuality`). TV: first chip, always. Phone: first on the meta line ("1080p · Ends at 10:42 PM"); `PlayerTweaks.changes()` keeps "nothing changed" checks free of it.
+- Phone portrait now has 7 right buttons: the wrapped band shrinks only the gaps between the 48 dp buttons (to 4 dp on 360 dp) so all fit.
+- Why: the user asked for a Netflix / Hotstar-like way to change episode without closing the player, and for the real quality as the first tag.
+- Evidence: `PlayerEpisodesTest`, `VideoQualityTest`, `PlayerTweaksTest`; renders `tv_episodes`, `phone_episodes`, `phone_portrait_episodes(_130)`, `phone_controls_portrait`.
+
 **2026-11-29 · TV lag: downloads slow down while browsing, USB downloads are staged on the TV, Home draws less**
 - Browsing cap: while the user moves around the TV's screens and nothing is watched, downloads share 256 KiB/s (16 KiB/s upload each), lifted 20 s after the last key (STREAMING_V2 §8.3 B, `BrowseActivity`, `WatchGovernor`).
 - A new USB download that fits on the TV downloads there and is copied to the disk in 1 MiB chunks when finished and the TV is quiet (HOME_DISK §24.11, `UsbStaging`, `StagedCopy`). This amends §24.1's "no copy afterwards": the user picked it ("do all") over keeping the direct USB writes.

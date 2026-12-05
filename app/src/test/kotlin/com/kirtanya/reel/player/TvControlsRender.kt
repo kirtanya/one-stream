@@ -62,7 +62,7 @@ class TvControlsRender {
     @Test fun renderTweaksTitle() = render("tv_controls_tweaks_title", PlayerScenes.BRIGHT, tweaks = TWEAKS)
     /** Every tweak at once (the real labels): does the row still fit one line over the strip? */
     @Test fun renderTweaksMax() = render("tv_controls_tweaks_max", PlayerScenes.MID, logo = true, logoColor = 0xFFE50914.toInt(), tweaks = MAX_TWEAKS)
-    @Test fun renderTweaksFew() = render("tv_controls_tweaks_few", PlayerScenes.MID, tweaks = listOf("Stretch"))
+    @Test fun renderTweaksFew() = render("tv_controls_tweaks_few", PlayerScenes.MID, tweaks = listOf("720p", "Stretch"))
 
     /** The settings panel's tabs: the Audio and Picture tab shown (the tab focused, as ←/→ does). */
     @Test fun renderSettingsAudioTab() = render("tv_controls_settings_audio_tab", PlayerScenes.MID, panel = true, tab = "Audio")
@@ -73,6 +73,8 @@ class TvControlsRender {
     @Test fun renderExitChip() = render("tv_exit_chip", PlayerScenes.BRIGHT, exitChip = true)
 
     /** Change source inside the player: the button's page (list, still searching, nothing found) and the Settings row's page. */
+    @Test fun renderEpisodes() = render("tv_episodes", PlayerScenes.MID, panel = true, episodes = true)
+    @Test fun renderEpisodesLoading() = render("tv_episodes_loading", PlayerScenes.MID, panel = true, episodes = true, episodesLoading = true)
     @Test fun renderSources() = render("tv_sources", PlayerScenes.MID, panel = true, sources = PlayerScenes.Sources.LIST)
     @Test fun renderSourcesSearching() = render("tv_sources_searching", PlayerScenes.MID, panel = true, sources = PlayerScenes.Sources.SEARCHING)
     @Test fun renderSourcesEmpty() = render("tv_sources_empty", PlayerScenes.MID, panel = true, sources = PlayerScenes.Sources.EMPTY)
@@ -82,9 +84,10 @@ class TvControlsRender {
         name: String, picture: IntArray, panel: Boolean = false, panelEnd: Boolean = false, file: Boolean = false,
         overlay: PlayerScenes.Overlay? = null, slider: String? = null, audio: Boolean = true, next: Boolean = true, audioPanel: Boolean = false,
         section: String? = null, exitChip: Boolean = false, logo: Boolean = false, logoColor: Int = 0xFFFFFFFF.toInt(),
-        tweaks: List<String> = emptyList(), tab: String? = null, sources: PlayerScenes.Sources? = null, sourcesViaRow: Boolean = false,
+        tweaks: List<String> = listOf("1080p"), tab: String? = null, sources: PlayerScenes.Sources? = null, sourcesViaRow: Boolean = false,
+        episodes: Boolean = false, episodesLoading: Boolean = false,
     ) {
-        val scene = PlayerScenes.tv(picture, panel, file = file, panelEnd = panelEnd, overlay = overlay, slider = slider, audio = audio, next = next, audioPanel = audioPanel, section = section, exitChip = exitChip, logo = logo, logoColor = logoColor, tweaks = tweaks, tab = tab, sources = sources, sourcesViaRow = sourcesViaRow)
+        val scene = PlayerScenes.tv(picture, panel, file = file, panelEnd = panelEnd, overlay = overlay, slider = slider, audio = audio, next = next, audioPanel = audioPanel, section = section, exitChip = exitChip, logo = logo, logoColor = logoColor, tweaks = tweaks, tab = tab, sources = sources, sourcesViaRow = sourcesViaRow, episodes = episodes, episodesLoading = episodesLoading)
         scene.root.captureRoboImage("build/outputs/roborazzi/$name.png")
         scene.release()
     }
@@ -93,8 +96,8 @@ class TvControlsRender {
         /** Every chip PlayerTweaks.labels can show at once (the widest case). */
         val MAX_TWEAKS = com.kirtanya.reel.core.player.PlayerTweaks(
             picture = com.kirtanya.reel.core.playback.PictureMode.STRETCH, cropPercent = 8f, volumeBoost = 2, dialogueBoost = true,
-            audioTrack = "Hindi", audioDelayMs = 150, subtitleDelayMs = -250, speed = 1.5f,
+            audioTrack = "Hindi", audioDelayMs = 150, subtitleDelayMs = -250, speed = 1.5f, quality = "4K Dolby Vision",
         ).labels()
-        val TWEAKS = listOf("Stretch", "Crop 8 %", "Volume +6 dB", "Dialogue boost", "Audio: Hindi")
+        val TWEAKS = listOf("1080p", "Stretch", "Crop 8 %", "Volume +6 dB", "Dialogue boost", "Audio: Hindi")
     }
 }
