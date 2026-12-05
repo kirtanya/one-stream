@@ -71,6 +71,32 @@ internal object PlayerScenes {
         return SourcePanelHost(page = { com.kirtanya.reel.core.player.PlayerSources.page(search, playing) }, open = {}, pick = {}, all = {})
     }
 
+    /**
+     * The Episodes page's host for a render: a three-season show playing S1 E3, two watched before it, E4 half
+     * watched, the season's last one not out yet (no TMDB calls).
+     */
+    internal fun episodeHost(loading: Boolean = false): EpisodePanelHost {
+        val seasons = listOf(
+            com.kirtanya.reel.core.tmdb.SeasonSummary(1, "Season 1", 8, null, 2024),
+            com.kirtanya.reel.core.tmdb.SeasonSummary(2, "Season 2", 8, null, 2025),
+            com.kirtanya.reel.core.tmdb.SeasonSummary(3, "Season 3", 6, null, 2026),
+        )
+        val names = listOf("Pilot", "The long way home", "Cold open", "What the river knows", "Half light", "Strangers on a platform", "The night shift", "Everything after")
+        val eps = names.mapIndexed { i, n ->
+            com.kirtanya.reel.core.tmdb.Episode(1, i + 1, n, "", null, if (i == 7) "2026-12-19" else "2026-0${1 + i}-10", 44 + i % 5)
+        }
+        val current = com.kirtanya.reel.core.playback.EpisodeNumber(1, 3)
+        return EpisodePanelHost(
+            page = {
+                com.kirtanya.reel.core.player.PlayerEpisodes.page(
+                    seasons, 1, if (loading) null else eps, current, java.time.LocalDate.of(2026, 12, 5),
+                    watched = { it.episode < 3 }, leftMin = { if (it.episode == 4) 12 else null },
+                )
+            },
+            open = {}, pickSeason = {}, pick = {},
+        )
+    }
+
     /** A film with two audio tracks and subtitles in two forms, as the panel lists them (renders only). */
     val AUDIO_TRACKS = listOf("English 5.1" to true, "Hindi 5.1" to false, "Japanese" to false)
     val SUBTITLE_TRACKS = listOf("English" to true, "English · SDH" to false, "Hindi" to false)
@@ -263,6 +289,10 @@ internal object PlayerScenes {
         tab: String? = null,
         /** The Change source page: [sources] data, opened by its button (default) or through the Settings row ([sourcesViaRow]). */
         sources: Sources? = null, sourcesViaRow: Boolean = false,
+        /** The Episodes page open (a series: [next]); [episodesLoading] = the season still loading. */
+        episodes: Boolean = false, episodesLoading: Boolean = false,
+        /** The decoded video's quality, first on the meta line. */
+        quality: String? = "1080p",
     ): Phone {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
         val root = FrameLayout(activity)
@@ -272,7 +302,7 @@ internal object PlayerScenes {
         video?.invoke(root, playerView)
         val c = PhoneControls(activity, playerView, TITLE, { null }, { extras(file) },
             onBack = {}, onPip = {}, nextLabel = { if (next) "Next · S1 E4" else null }, onNext = {},
-            onSendToTv = {}, canSendToTv = { true }, onChangeSource = {}, canChangeSource = { !file })
+            onSendToTv = {}, canSendToTv = { true }, onChangeSource = {}, canChangeSource = { !file }, quality = { quality })
         c.previewAudioChoice = audio
         c.previewTracks(tracks())
         // The rows the activity adds (PlayerActivity.buildLayout), so the panel shows its real length.
@@ -291,6 +321,8 @@ internal object PlayerScenes {
             root.addView(cameraHole(activity, hole))
         }
         if (sources != null) c.setSources(sourceHost(sources))
+        // A series (it has a next episode) has the Episodes button, as in the player.
+        if (next || episodes) c.setEpisodes(episodeHost(episodesLoading))
         c.layoutMode = layout
         root.addView(c, FrameLayout.LayoutParams(-1, -1))
         val o = PlayerOverlays(activity, { null }, tv = false)
@@ -302,7 +334,7 @@ internal object PlayerScenes {
         showOverlay(o, overlay, tv = false)
         ShadowLooper.idleMainLooper()
         scene.midFilm()
-        if (panel) c.openPanelForPreview(if (sources != null && !sourcesViaRow) "source" else null)
+        if (panel) c.openPanelForPreview(if (episodes) "episodes" else if (sources != null && !sourcesViaRow) "source" else null)
         if (panel && sources != null && sourcesViaRow) openSlider(root, CHANGE_SOURCE_ROW)
         ShadowLooper.idleMainLooper(300, TimeUnit.MILLISECONDS)
         if (panel && panelEnd) scrollPanelToEnd(root)
@@ -358,12 +390,14 @@ internal object PlayerScenes {
         logo: Boolean = false,
         /** The logo's colour (default white, like most TMDB wordmarks); a red one must stay red, a black one is drawn white. */
         logoColor: Int = 0xFFFFFFFF.toInt(),
-        /** The chips above the title (PlayerTweaks.labels). */
-        tweaks: List<String> = emptyList(),
+        /** The chips above the title (PlayerTweaks.labels): the quality always leads. */
+        tweaks: List<String> = listOf("1080p"),
         /** The settings tab to show ("Audio", "Picture"…): its tab is focused, as the remote's ←/→ does. */
         tab: String? = null,
         /** The Change source page: [sources] data, opened by its button (default) or through the Settings row ([sourcesViaRow]). */
         sources: Sources? = null, sourcesViaRow: Boolean = false,
+        /** The Episodes page open (a series: [next]); [episodesLoading] = the season still loading. */
+        episodes: Boolean = false, episodesLoading: Boolean = false,
     ): Tv {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
         val root = FrameLayout(activity)
@@ -380,6 +414,7 @@ internal object PlayerScenes {
         val (subRows, audioRows, playRows) = rows()
         c.setRows(subRows, audioRows, playRows) {}
         if (sources != null) c.setSources(sourceHost(sources))
+        if (next || episodes) c.setEpisodes(episodeHost(episodesLoading))
         root.addView(c.view, FrameLayout.LayoutParams(-1, -1))
         val o = PlayerOverlays(activity, { null }, tv = true)
         o.addTo(root)
@@ -390,7 +425,7 @@ internal object PlayerScenes {
         // [strip]: the design rules need other controls on screen to move the focus to.
         if (overlay == null || overlay == Overlay.SLEEP) c.show() else if (strip) c.show(focus = null)
         showOverlay(o, overlay, tv = true)
-        if (panel) c.openPanel(if (sources != null && !sourcesViaRow) "source" else section)
+        if (panel) c.openPanel(if (episodes) "episodes" else if (sources != null && !sourcesViaRow) "source" else section)
         if (panel && sources != null && sourcesViaRow) openSlider(root, CHANGE_SOURCE_ROW)
         if (panel && tab != null) selectTab(root, tab)
         if (exitChip) { c.hide(); o.exitChip.visibility = android.view.View.VISIBLE }

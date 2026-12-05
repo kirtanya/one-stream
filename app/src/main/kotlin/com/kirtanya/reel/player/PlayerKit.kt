@@ -434,6 +434,18 @@ internal class SourcePanelHost(
     val all: () -> Unit,
 )
 
+/**
+ * What the Episodes page needs from the player: the page as it is now ([page], asked again on every refresh while
+ * a season loads), the page opening ([open] loads the seasons and the playing season), a season chip picked
+ * ([pickSeason] loads that season) and an episode picked ([pick] plays it).
+ */
+internal class EpisodePanelHost(
+    val page: () -> com.kirtanya.reel.core.player.PlayerEpisodePage,
+    val open: () -> Unit,
+    val pickSeason: (Int) -> Unit,
+    val pick: (com.kirtanya.reel.core.playback.EpisodeNumber) -> Unit,
+)
+
 /** The settings panel's "Change source" row: opens the Change source page; the pick plays from here. */
 internal const val CHANGE_SOURCE_ROW = "Change source"
 
@@ -450,6 +462,58 @@ internal const val PIP_ROW = "Picture in picture"
  * Settings panel (subtitles, audio, speed, extras), two levels: a list of settings, each opening its
  * choices. Built into [panel]; the caller places and shows it.
  */
+/**
+ * The pill behind a [SettingsPanel] tab: [pillH] tall (never taller than the view), centred in it, fully round.
+ * Selected = a 24 × 3 dp bar near the pill's bottom (like `TvTab`'s underline); focused / pressed = the faint
+ * row fill, focused also a 2 dp white ring on the pill's edge.
+ */
+internal class PillTabDrawable(context: Context, private val pillH: Float) : android.graphics.drawable.Drawable() {
+    private val ringW = context.dp(2).toFloat()
+    private val barW = context.dp(24).toFloat()
+    private val barH = context.dp(3).toFloat()
+    private val context4 = context.dp(4).toFloat()
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = PlayerColors.ROW_HIGHLIGHT }
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = ringW; color = PlayerColors.FOREGROUND }
+    private val bar = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = PlayerColors.FOREGROUND }
+    private val r = RectF()
+    private var focused = false
+    private var pressed = false
+    var selected = false
+        set(v) { if (field != v) { field = v; invalidateSelf() } }
+
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        val h = minOf(pillH, b.height().toFloat())
+        r.set(b.left.toFloat(), b.exactCenterY() - h / 2, b.right.toFloat(), b.exactCenterY() + h / 2)
+        val radius = h / 2
+        if (focused || pressed) canvas.drawRoundRect(r, radius, radius, fill)
+        if (focused) {
+            val i = ringW / 2
+            canvas.drawRoundRect(r.left + i, r.top + i, r.right - i, r.bottom - i, radius - i, radius - i, ring)
+        }
+        if (selected) {
+            val cx = r.centerX()
+            // 4 dp clear of the ring's inner edge, so focus + selected never touch.
+            val bottom = r.bottom - ringW - context4
+            canvas.drawRoundRect(cx - barW / 2, bottom - barH, cx + barW / 2, bottom, barH / 2, barH / 2, bar)
+        }
+    }
+
+    override fun isStateful() = true
+    override fun onStateChange(state: IntArray): Boolean {
+        val f = android.R.attr.state_focused in state
+        val p = android.R.attr.state_pressed in state
+        if (f == focused && p == pressed) return false
+        focused = f; pressed = p
+        invalidateSelf()
+        return true
+    }
+    override fun setAlpha(alpha: Int) = Unit
+    override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) = Unit
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+}
+
 internal class SettingsPanel(
     private val context: Context,
     private val font: (Boolean) -> Typeface?,
@@ -514,10 +578,16 @@ internal class SettingsPanel(
     private val onSourcePage get() = (home == "source" && submenu == null) || submenu == CHANGE_SOURCE_ROW
     private var shownSources: com.kirtanya.reel.core.player.PlayerSourcePage? = null
 
+    /** The Episodes page's data (series only); null = no Episodes button. */
+    var episodes: EpisodePanelHost? = null
+    private val onEpisodePage get() = home == "episodes" && submenu == null
+    private var shownEpisodes: com.kirtanya.reel.core.player.PlayerEpisodePage? = null
+
     /** Rebuilds the list in place (a value changed elsewhere), keeping the focused row. */
     fun refresh() {
         if (!open) return
         if (onSourcePage) { refreshSources(); return }
+        if (onEpisodePage) { refreshEpisodes(); return }
         if (submenu != null) return
         val focused = list.findFocus()?.tag as? String
         val hadFocus = list.findFocus() != null
@@ -531,8 +601,9 @@ internal class SettingsPanel(
         panel.alpha = 0f
         panel.translationY = context.dpf(12f)
         panel.animate().alpha(1f).translationY(0f).setDuration(160).start()
-        home = if (section == "sub" || (section == "source" && sources != null)) section else null
+        home = if (section == "sub" || (section == "source" && sources != null) || (section == "episodes" && episodes != null)) section else null
         when (section) {
+            "episodes" -> if (episodes != null) { showEpisodes(); return } else { submenu = null; buildMain() }
             "sub" -> showSubtitlePage()
             "source" -> if (sources != null) showSources() else { submenu = null; buildMain() }
             "audio" -> { tab = AUDIO; showTracks(C.TRACK_TYPE_AUDIO) }
@@ -550,6 +621,7 @@ internal class SettingsPanel(
     private fun buildHome() = when (home) {
         "sub" -> buildSubtitlePage()
         "source" -> buildSourcePage()
+        "episodes" -> buildEpisodePage()
         else -> buildMain()
     }
 
@@ -661,17 +733,8 @@ internal class SettingsPanel(
             setPadding(context.dp(2), context.dp(2), context.dp(2), context.dp(2))
         }
         for ((i, name) in names.withIndex()) {
-            val t = text(14f, medium = true).apply {
-                text = name
-                tag = "tab:$name"
-                gravity = Gravity.CENTER
-                isFocusable = true
-                isClickable = true
-                // Tight on purpose: five tabs (Playback … More) have to fit the 340 dp panel at 14 sp, so none is cut off at the edge.
-                setPadding(context.dp(7), context.dp(8), context.dp(7), context.dp(8))
-                // 48 dp touch area on the phone (design rule 1); the TV panel's rows are 44 dp.
-                minimumHeight = context.dp(minRowDp)
-                minimumWidth = context.dp(48)
+            // Tight on purpose: five tabs (Playback … More) have to fit the 340 dp panel at 14 sp, so none is cut off at the edge.
+            val t = pillTab(name, "tab:$name", padDp = 9).apply {
                 setOnFocusChangeListener { _, has -> if (has && tab != name) selectTab(name) }
                 setOnClickListener { selectTab(name) }
                 setOnKeyListener { _, code, e ->
@@ -687,7 +750,7 @@ internal class SettingsPanel(
                 }
             }
             tabViews[name] = t
-            bar.addView(t, LinearLayout.LayoutParams(-2, -2).apply { if (i > 0) marginStart = context.dp(2) })
+            bar.addView(t, LinearLayout.LayoutParams(-2, -2))
         }
         styleTabs()
         return HorizontalScrollView(context).apply {
@@ -699,15 +762,34 @@ internal class SettingsPanel(
     }
 
     private fun styleTabs() {
-        for ((name, t) in tabViews) {
-            val on = name == tab
-            val fill = if (on) PlayerColors.ROW_HIGHLIGHT else Color.TRANSPARENT
-            t.alpha = if (on) 1f else 0.7f
-            t.background = StateListDrawable().apply {
-                addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply { setColor(fill); cornerRadius = context.dpf(18f); setStroke(context.dp(2), PlayerColors.FOREGROUND) })
-                addState(intArrayOf(), GradientDrawable().apply { setColor(fill); cornerRadius = context.dpf(18f) })
-            }
-        }
+        for ((name, t) in tabViews) markPill(t, name == tab)
+    }
+
+    /**
+     * One pill tab (settings tabs, season chips), drawn like the app's own TV tabs (`TvTab`): a 40 dp pill centred in
+     * the 48 dp touch area, no fill when selected but white text and a short bar inside the pill; the others quieter.
+     * Focus (TV) and a finger (phone) add the faint row fill, focus also a 2 dp ring, so focus and selection both read.
+     */
+    private fun pillTab(label: String, key: String, padDp: Int) = text(14f, medium = true).apply {
+        text = label
+        tag = key
+        gravity = Gravity.CENTER
+        isFocusable = true
+        isClickable = true
+        maxLines = 1
+        // The label sits 2 dp above centre so the selected bar under it has room inside the pill.
+        setPadding(context.dp(padDp), 0, context.dp(padDp), context.dp(4))
+        // 40 dp, taller with large text (130 %) so the bar never meets the label; the view holds it, and 48 dp touch
+        // area on the phone (design rule 1; the TV panel's rows are 44 dp).
+        val pill = maxOf(context.dp(40), lineHeight + context.dp(20))
+        minimumHeight = maxOf(context.dp(minRowDp), pill + context.dp(4))
+        minimumWidth = context.dp(48)
+        background = PillTabDrawable(context, pill.toFloat())
+    }
+
+    private fun markPill(t: TextView, selected: Boolean) {
+        t.setTextColor(if (selected) PlayerColors.FOREGROUND else PlayerColors.SECONDARY)
+        (t.background as? PillTabDrawable)?.selected = selected
     }
 
     private fun selectTab(name: String) {
@@ -803,8 +885,98 @@ internal class SettingsPanel(
             ?: kids.firstOrNull { it.isFocusable })?.requestFocus()
     }
 
+    /**
+     * The Episodes page: season chips on top (more than one season), then the shown season's episodes, the playing
+     * one marked and focused. Picking an episode plays it here; one not out yet stays dimmed and does nothing.
+     */
+    private fun showEpisodes() {
+        val host = episodes ?: return
+        submenu = null
+        host.open()
+        buildEpisodePage()
+        focusEpisodeRow(null)
+    }
+
+    private fun buildEpisodePage() {
+        val host = episodes ?: return
+        val page = host.page()
+        shownEpisodes = page
+        list.removeAllViews()
+        list.addView(header("Episodes"))
+        if (page.seasons.isNotEmpty()) list.addView(seasonBar(page), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = context.dp(4) })
+        for (r in page.rows) list.addView(twoLineRow(r.key, r.title, r.detail, r.current, dim = !r.playable && !r.current) {
+            when {
+                r.playable -> { onExtra(); host.pick(r.episode) }
+                // The playing one: back to watching it.
+                r.current -> onExtra()
+            }
+        })
+        page.note?.let { list.addView(note(it)) }
+    }
+
+    /** A season loaded or another was picked: rebuild only when the page changed, keeping the focused row. */
+    private fun refreshEpisodes() {
+        val host = episodes ?: return
+        if (host.page() == shownEpisodes) return
+        val focused = list.findFocus()?.tag as? String
+        buildEpisodePage()
+        focusEpisodeRow(focused)
+    }
+
+    /** Focus [tag] (a row or a season chip) if it is still there, else the playing episode, else the picked season's chip. */
+    private fun focusEpisodeRow(tag: String?) {
+        val page = shownEpisodes ?: return
+        val playing = page.rows.firstOrNull { it.current }?.key
+        val target = tag?.let { list.findViewWithTag<View>(it) }
+            ?: playing?.let { list.findViewWithTag<View>(it) }
+            ?: list.findViewWithTag<View>("season:${page.season}")
+            ?: (0 until list.childCount).map { list.getChildAt(it) }.firstOrNull { it.isFocusable }
+        target?.requestFocus()
+    }
+
+    /** Season chips, styled like the settings tabs: the shown one filled; OK / tap loads it, ↓ goes to its episodes. */
+    private fun seasonBar(page: com.kirtanya.reel.core.player.PlayerEpisodePage): View {
+        val bar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(context.dp(2), context.dp(2), context.dp(2), context.dp(2))
+        }
+        var picked: View? = null
+        for ((i, c) in page.seasons.withIndex()) {
+            val t = pillTab(c.label, "season:${c.number}", padDp = 12).apply {
+                markPill(this, c.selected)
+                setOnClickListener { if (!c.selected) episodes?.pickSeason(c.number) }
+                setOnKeyListener { _, code, _ ->
+                    when (code) {
+                        // Ends of the bar: stay (focus must never leave the panel).
+                        KeyEvent.KEYCODE_DPAD_LEFT -> i == 0
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> i == page.seasons.lastIndex
+                        KeyEvent.KEYCODE_DPAD_UP -> true
+                        else -> false
+                    }
+                }
+            }
+            if (c.selected) picked = t
+            bar.addView(t, LinearLayout.LayoutParams(-2, -2))
+        }
+        return HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            isFocusable = false
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            addView(bar)
+            // The picked season in view (season 7 of 9 would sit past the panel's edge).
+            picked?.let { v -> post { scrollTo((v.left - context.dp(24)).coerceAtLeast(0), 0) } }
+        }
+    }
+
     /** A source: quality and size on top, provider and seed health under; the playing one in medium weight with the dot. */
-    private fun sourceRow(r: com.kirtanya.reel.core.player.PlayerSourceRow, onClick: () -> Unit) = LinearLayout(context).apply {
+    private fun sourceRow(r: com.kirtanya.reel.core.player.PlayerSourceRow, onClick: () -> Unit) =
+        twoLineRow(r.key, r.title, r.detail, r.current, dim = false, onClick)
+
+    /**
+     * A two-line row (sources, episodes): [title] on top, [detail] quieter under it, a dot when [current].
+     * [dim] = shown but can't be picked (an episode not out yet); it still takes focus so the remote can scroll to it.
+     */
+    private fun twoLineRow(key: String, title: String, detail: String, current: Boolean, dim: Boolean, onClick: () -> Unit) = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         minimumHeight = context.dp(minRowDp)
@@ -812,17 +984,17 @@ internal class SettingsPanel(
         isFocusable = true
         isClickable = true
         background = rowBackground()
-        tag = r.key
+        tag = key
         addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            addView(text(15f, medium = r.current).apply {
-                text = r.title
-                alpha = if (r.current) 1f else 0.85f
+            addView(text(15f, medium = current).apply {
+                text = title
+                alpha = if (current) 1f else if (dim) 0.5f else 0.85f
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
             })
-            if (r.detail.isNotEmpty()) addView(text(13f).apply {
-                text = r.detail
+            if (detail.isNotEmpty()) addView(text(13f).apply {
+                text = detail
                 setTextColor(PlayerColors.PANEL_NOTE)
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
@@ -830,7 +1002,7 @@ internal class SettingsPanel(
         }, LinearLayout.LayoutParams(0, -2, 1f))
         addView(View(context).apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(PlayerColors.FOREGROUND) }
-            visibility = if (r.current) View.VISIBLE else View.INVISIBLE
+            visibility = if (current) View.VISIBLE else View.INVISIBLE
         }, LinearLayout.LayoutParams(context.dp(8), context.dp(8)).apply { marginStart = context.dp(8) })
         setOnClickListener { onClick() }
     }

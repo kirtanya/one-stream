@@ -2024,6 +2024,103 @@ class PlayerActivity : ComponentActivity(), com.kirtanya.reel.report.ReportCente
             tvControls?.setSources(sources)
             phoneControls?.setSources(sources)
         }
+        if (playback.episode != null && playback.tmdbId != null) {
+            val episodes = EpisodePanelHost(
+                page = ::episodePage,
+                open = { loadEpisodes(playback.episode?.season ?: 1) },
+                pickSeason = ::loadEpisodes,
+                pick = ::playEpisode,
+            )
+            tvControls?.setEpisodes(episodes)
+            phoneControls?.setEpisodes(episodes)
+        }
+    }
+
+    // ---------------------------------------------------------------- Episodes page (inside the panel)
+
+    /** The show's seasons (TMDB details, cached) and each season's episodes once loaded; [episodeSeason] is the one shown. */
+    private var showSeasons: List<com.kirtanya.reel.core.tmdb.SeasonSummary> = emptyList()
+    private var showLastAired: Pair<Int, Int>? = null
+    private val seasonEpisodes = HashMap<Int, List<com.kirtanya.reel.core.tmdb.Episode>>()
+    private var episodeSeason = 0
+    private var episodesJob: Job? = null
+
+    private fun episodePage(): com.kirtanya.reel.core.player.PlayerEpisodePage {
+        val current = playback.episode ?: EpisodeNumber(1, 1)
+        val id = playback.tmdbId ?: 0
+        val history = app.history.entries.value.associateBy { it.playback.key }
+        return com.kirtanya.reel.core.player.PlayerEpisodes.page(
+            seasons = showSeasons,
+            season = episodeSeason.takeIf { it > 0 } ?: current.season,
+            episodes = seasonEpisodes[episodeSeason.takeIf { it > 0 } ?: current.season],
+            current = current,
+            today = java.time.LocalDate.now(),
+            watched = { app.watched.isWatched(Playback.keyFor("tv", id, it)) },
+            // Started (over a minute in) and not finished: how much is left, so a half-watched one stands out.
+            leftMin = { ep -> history[Playback.keyFor("tv", id, ep)]?.takeIf { it.positionMs > 60_000 && !it.finished }?.let { (it.remainingMs / 60_000).toInt() } },
+            lastAired = showLastAired,
+        )
+    }
+
+    /** Shows [season] at once (Loading… until TMDB answers; both calls are cached), then refreshes the open page. */
+    private fun loadEpisodes(season: Int) {
+        val id = playback.tmdbId ?: return
+        episodeSeason = season
+        refreshPanels()
+        episodesJob?.cancel()
+        episodesJob = lifecycleScope.launch {
+            if (showSeasons.isEmpty()) {
+                runCatching { app.tmdb.details(TitleRef(MediaType.TV, id)) }.getOrNull()?.let {
+                    showSeasons = it.seasons
+                    showLastAired = it.lastAired
+                }
+            }
+            if (seasonEpisodes[season] == null) {
+                val started = android.os.SystemClock.elapsedRealtime()
+                // A failed load shows "No episode list" (an empty list) rather than Loading… forever.
+                seasonEpisodes[season] = runCatching { app.tmdb.season(id, season) }.getOrNull().orEmpty()
+                stat("episodesLoad", mapOf("season" to season, "ms" to android.os.SystemClock.elapsedRealtime() - started, "count" to seasonEpisodes[season]!!.size))
+            }
+            refreshPanels()
+        }
+    }
+
+    private fun refreshPanels() {
+        tvControls?.refreshPanel()
+        phoneControls?.refreshPanel()
+    }
+
+    /**
+     * An episode picked on the Episodes page: the next one goes the Next chip's way (its source may be prefetched);
+     * any other is looked up like the next one (same provider and quality when it can), then plays here. No
+     * matching source → the Sources page for that episode.
+     */
+    private fun playEpisode(target: EpisodeNumber) {
+        if (target == playback.episode || leavingForNext) return
+        if (target == playback.next) { onNextChip(); return }
+        flashStatus("Finding ${target.label}…")
+        stat("episodePick", mapOf("from" to playback.episode?.label, "to" to target.label))
+        episodesJob?.cancel()
+        episodesJob = lifecycleScope.launch {
+            val picked = buildNextPlayback(target)
+            if (picked == null) { flashStatus("${target.label} isn't available yet"); return@launch }
+            val req = sourceRequest(target)
+            val source = if (req == null) null else {
+                app.sources.ensureReady()
+                val search = withTimeoutOrNull(45_000) {
+                    app.aggregator.search(req, app.sources.providers(), rankPrefs(this@PlayerActivity, isTelevision(), wantedSourceLanguages(picked))).first { it.done }
+                }
+                pickNextSource(playback.source, search?.sources.orEmpty())
+            }
+            Log.i(TAG, "episode ${target.label}: ${source?.provider ?: "no source"}")
+            if (leavingForNext || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@launch
+            leavingForNext = true
+            saveProgress()
+            flushIntroLearning()
+            if (source != null) startActivity(forPlayback(this@PlayerActivity, picked.copy(source = source)))
+            else openSources(target)
+            finish()
+        }
     }
 
     /**
@@ -2039,7 +2136,18 @@ class PlayerActivity : ComponentActivity(), com.kirtanya.reel.report.ReportCente
         audioDelayMs = (delays.audioUs / 1000).toInt(),
         subtitleDelayMs = (delays.subtitlesUs / 1000).toInt(),
         speed = player?.playbackParameters?.speed ?: 1f,
+        quality = videoQuality(),
     )
+
+    /** The decoded video's size (and HDR) as "1080p" / "4K HDR": what is really playing, not what the source's name claims. */
+    private fun videoQuality(): String? {
+        val f = player?.videoFormat ?: return null
+        return com.kirtanya.reel.core.player.VideoQuality.label(
+            f.width, f.height,
+            colorTransfer = f.colorInfo?.colorTransfer,
+            dolbyVision = f.sampleMimeType == androidx.media3.common.MimeTypes.VIDEO_DOLBY_VISION,
+        )
+    }
 
     /** The playing audio track's name when the file has several and it isn't the one the file marks as default (else the first). */
     private fun nonDefaultAudioTrack(p: Player): String? {
@@ -2539,7 +2647,8 @@ class PlayerActivity : ComponentActivity(), com.kirtanya.reel.report.ReportCente
             },
             // Shown for TMDB titles; without a paired TV the tap explains how to set it up.
             canSendToTv = { com.kirtanya.reel.tvremote.SendToTv.canSend(playback) },
-            tweaks = { currentTweaks().labels() },
+            tweaks = { currentTweaks().changes() },
+            quality = { videoQuality() },
             onZoom = { fill ->
                 setPicture(if (fill) com.kirtanya.reel.core.playback.PictureMode.FILL else com.kirtanya.reel.core.playback.PictureMode.FIT)
             },

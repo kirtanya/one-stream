@@ -65,6 +65,8 @@ internal class TvControls(
     private val ffwd = SkipButton(context, forward = true, seconds = 10, sizeDp = BUTTON, iconDp = 28, font = font(true))
     private val nextChip = NextChip(context, font(true), phone = false).apply { visibility = View.GONE }
     private val source = RoundButton(context, R.drawable.ic_pl_source, "Change source", BUTTON, 24)
+    /** Episodes (series only): the show's seasons and episodes in the panel, to pick another without leaving. */
+    private val episodesBtn = RoundButton(context, R.drawable.ic_pl_episodes, "Episodes", BUTTON, 24).apply { visibility = View.GONE }
     private val audioBtn = RoundButton(context, R.drawable.ic_pl_audio, "Audio track", BUTTON, 24)
     private val subs = RoundButton(context, R.drawable.ic_pl_subtitles, "Subtitles", BUTTON, 22)
     private val settings = RoundButton(context, R.drawable.ic_pl_tune, "Settings", BUTTON, 22)
@@ -94,6 +96,12 @@ internal class TvControls(
 
     /** The Change source page of the panel (the source button and the Settings row open it). */
     internal fun setSources(host: SourcePanelHost) { settingsPanel.sources = host }
+
+    /** A series: the Episodes button shows and opens this page. */
+    internal fun setEpisodes(host: EpisodePanelHost) {
+        settingsPanel.episodes = host
+        episodesBtn.visibility = View.VISIBLE
+    }
 
     /** One skip (Settings → Playback → Skip by): the ± buttons, their numbers and the remote's FF / REW keys. */
     var seekStepMs = 10_000L
@@ -137,7 +145,7 @@ internal class TvControls(
             gravity = Gravity.CENTER_VERTICAL
             clipChildren = false
         }
-        for ((i, b) in listOf(source, audioBtn, rew, play, ffwd, subs, settings).withIndex()) {
+        for ((i, b) in listOf(episodesBtn, source, audioBtn, rew, play, ffwd, subs, settings).withIndex()) {
             buttons.addView(b, LinearLayout.LayoutParams(context.dp(BUTTON), context.dp(BUTTON)).apply { if (i > 0) marginStart = context.dp(8) })
         }
         right.addView(buttons, LinearLayout.LayoutParams(-2, -2))
@@ -171,6 +179,7 @@ internal class TvControls(
         nextChip.setOnClickListener { hide(); onNext() }
         source.setOnClickListener { if (settingsPanel.sources != null) openPanel("source") else { hide(); onChangeSource?.invoke() } }
         audioBtn.setOnClickListener { openPanel("audio") }
+        episodesBtn.setOnClickListener { openPanel("episodes") }
         subs.setOnClickListener { openPanel("sub") }
         settings.setOnClickListener { openPanel(null) }
         seek.onScrubStart = { touch() }
@@ -432,7 +441,7 @@ internal class TvControls(
     private var opener: View = settings
 
     internal fun openPanel(section: String? = null) {
-        opener = when (section) { "audio" -> audioBtn; "sub" -> subs; "source" -> source; else -> settings }
+        opener = when (section) { "audio" -> audioBtn; "sub" -> subs; "source" -> source; "episodes" -> episodesBtn; else -> settings }
         settingsPanel.show(section)
         main.removeCallbacks(hideRunnable)
     }

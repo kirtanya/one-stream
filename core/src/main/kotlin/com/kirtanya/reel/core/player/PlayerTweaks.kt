@@ -19,9 +19,12 @@ data class PlayerTweaks(
     val audioDelayMs: Int = 0,
     val subtitleDelayMs: Int = 0,
     val speed: Float = 1f,
+    /** The decoded video's quality ("1080p", "4K HDR", [VideoQuality]); always shown, always first. Null = not known yet. */
+    val quality: String? = null,
 ) {
-    /** Picture first, then sound, then timing: "Stretch", "Crop 8 %", "Volume +6 dB", "Dialogue boost", "Audio: Hindi", … */
+    /** Quality first (always there once known), then picture, sound, timing: "1080p", "Stretch", "Crop 8 %", "Volume +6 dB", "Dialogue boost", "Audio: Hindi", … */
     fun labels(): List<String> = buildList {
+        quality?.takeIf { it.isNotBlank() }?.let { add(it) }
         when (picture) {
             PictureMode.FIT -> Unit
             PictureMode.FILL -> add("Fill")
@@ -35,4 +38,7 @@ data class PlayerTweaks(
         if (subtitleDelayMs != 0) add("Subtitle delay " + Delay.SUBTITLES.label(subtitleDelayMs))
         if (abs(speed - 1f) > 0.01f) add("Speed " + Speeds.label(speed))
     }
+
+    /** Only what was changed from how the file plays (no quality): for places that say "nothing changed" when empty. */
+    fun changes(): List<String> = copy(quality = null).labels()
 }
